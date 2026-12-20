@@ -37,9 +37,12 @@ Open Orbi → **Phone** → **Show pairing QR code**, scan it with the phone, th
 from anywhere: "open Docker", "send me the DBMS assignment", "send me a screenshot", "lock my laptop", or attach
 a file to put it in the laptop's Downloads. Names may be rough: apps, windows and files are matched fuzzily.
 
-- **How it connects:** the laptop dials out to a small relay (`relay/server.ts`) on an always-on Google Cloud
-  VM (e2-micro, HTTPS by Caddy), and the phone opens the relay's page. Nothing at home needs an open port.
-  `node relay/deploy.mjs` ships a new relay; `relay/vm-startup.sh` sets the VM up.
+- **How it connects:** the laptop dials out to a small relay (`relay/server.ts`) on an always-on VM (HTTPS by
+  Caddy), and the phone opens the relay's page. Nothing at home needs an open port. Default relay:
+  `https://40-80-83-75.sslip.io` (Azure, Central India, Standard_B2pts_v2, about ₹900/month with its static IP
+  and disk). `node relay/deploy-azure.mjs` ships new relay code to it (via `az vm run-command`, no SSH port
+  open); `relay/azure-vm-setup.sh` is the VM's cloud-init. The original Google Cloud setup still works:
+  `relay/vm-startup.sh` + `node relay/deploy.mjs`.
 - **Pairing code:** made once, kept in the app's user-data folder (`remote.json`), never logged. The relay keeps no
   accounts: a laptop and its phones meet in a room named by the code's SHA-256, everything in memory.
 - **Same rules as the voice, plus caution mode:** a phone command is a normal request (Gatekeeper, Ledger, undo),
