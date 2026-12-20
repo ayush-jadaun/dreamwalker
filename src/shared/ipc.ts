@@ -71,7 +71,13 @@ export const IPC = {
   wakeNow: 'mic:wake-now', // the Start button: a hands-free conversation, as if it heard its name
   endConversation: 'mic:end', // the same button while it listens: stop now
   stopReply: 'mic:stop-reply', // the Stop button: silence the answer and end the conversation
-  startTalking: 'mic:start-talking' // main → page: the tray / companion menu's "Start talking"
+  startTalking: 'mic:start-talking', // main → page: the tray / companion menu's "Start talking"
+
+  // Automations pages (invoke / handle). Reads are direct; changes run through the normal tool path.
+  listRoutines: 'routines:list',
+  saveRoutine: 'routines:save', // runs save_routine
+  deleteRoutine: 'routines:delete', // runs delete_routine
+  watchScreen: 'watch:start' // runs watch_screen (asks first: high risk). Stop = cancelTask.
 } as const
 
 export interface SystemInfo {
@@ -327,6 +333,14 @@ export interface ToolInfo {
   effect: 'read' | 'write' | 'upload'
 }
 
+// A saved routine (main/hands/routines.ts), as the Routines page shows it.
+export interface RoutineInfo {
+  name: string
+  steps: string[]
+  saved: number // ms
+  runs: number
+}
+
 // The current values of everything main pushes. The UI subscribes FIRST, then asks for this once,
 // so it can't miss the starting state (pushes sent before React subscribed are simply lost).
 export interface Snapshot {
@@ -418,4 +432,11 @@ export interface DreamwalkerApi {
   endConversation(): void
   stopReply(): void
   onStartTalking(callback: () => void): () => void
+
+  // Automations. Saving, deleting and watching are real tool calls (Gatekeeper, Ledger, undo).
+  // Running a routine is sayText: the agent does its steps, each one checked like any request.
+  listRoutines(): Promise<RoutineInfo[]>
+  saveRoutine(name: string, steps: string[]): Promise<Record<string, unknown>>
+  deleteRoutine(name: string): Promise<Record<string, unknown>>
+  watchScreen(condition: string, minutes: number): Promise<Record<string, unknown>>
 }

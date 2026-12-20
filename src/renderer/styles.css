@@ -1532,10 +1532,6 @@ kbd {
   background: var(--surf);
   color: var(--tx);
 }
-.coming {
-  margin: 0;
-  font-size: 13px;
-}
 .privacy-dd {
   max-width: 60%;
   font-size: 12.5px;
@@ -1568,4 +1564,41 @@ kbd {
   color: var(--tx2);
   font-size: 13px;
   line-height: 1.9;
+}
+/* Automations: the routine editor and the watch form (pages/AutomationsPages.tsx). */
+.routine-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+  margin-bottom: 16px;
+}
+.routine-edit textarea {
+  background: var(--surf);
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  padding: 7px 10px;
+  outline: none;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+}
+.routine-edit textarea:focus {
+  border-color: var(--acc);
+}
+.routine-steps {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 12.5px;
+  color: var(--tx2);
+}
+.watch-form {
+  align-items: center;
+  margin-bottom: 16px;
+}
+.watch-form input {
+  width: 360px;
+}
+.watch-form .watch-minutes {
+  width: 64px;
 }

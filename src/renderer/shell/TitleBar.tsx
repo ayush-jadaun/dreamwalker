@@ -15,6 +15,8 @@ export interface TitleBarProps {
   section: Section
   attention: Partial<Record<Section, boolean>> // sections with something waiting get an amber diamond
   onSection(section: Section): void
+  watching: string // e.g. "Off", "1 watch running" (AutomationsPages.watchingLine)
+  onWatcher(): void
   onMute(muted: boolean): void
 }
 
@@ -50,9 +52,9 @@ export function TitleBar(props: TitleBarProps) {
           <Glyph name="mic" size={12} theme={theme} />
           {presence.muted ? 'Mic off' : 'Mic on'}
         </button>
-        <button className="pill pill-off" disabled title="The screen watcher isn't built yet (M5)">
+        <button className={`pill ${props.watching === 'Off' ? 'pill-off' : 'pill-on'}`} onClick={props.onWatcher} title="Open the screen watcher">
           <Glyph name="screen" size={12} theme={theme} />
-          Not watching
+          {props.watching === 'Off' ? 'Not watching' : 'Watching'}
         </button>
       </div>
     </header>

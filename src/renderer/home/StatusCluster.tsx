@@ -1,5 +1,4 @@
 // The status cluster under the title bar: state, model, phone, watching, mic. One glance = everything.
-// Cells for features that aren't built yet (phone M4, watcher M5) say so plainly instead of faking it.
 
 import { useEffect, useRef } from 'react'
 import { Face } from '../face/Face'
@@ -7,6 +6,7 @@ import type { DwState } from '../store'
 import type { Levels } from './levels'
 import { Glyph } from '../ui/Glyph'
 import { phoneLine } from '../pages/PhonePage'
+import { watchingLine } from '../pages/AutomationsPages'
 import { windowVisible } from '../visibility'
 
 // 10-bar mic meter, from the level getter (no React re-renders). 20 updates a second is plenty for a
@@ -83,8 +83,8 @@ export function StatusCluster(props: { s: DwState; levels: Levels; onMute: (mute
       </div>
       <div className="cell">
         <div className="cell-label">Watching</div>
-        <div className="cell-value">Off</div>
-        <div className="cell-sub">screen watcher · later</div>
+        <div className="cell-value">{watchingLine(s.tasks)}</div>
+        <div className="cell-sub">screen watcher</div>
       </div>
       <div className="cell">
         <div className="cell-label">Mic · wake word</div>

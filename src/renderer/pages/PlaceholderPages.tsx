@@ -1,36 +1,3 @@
-// Sections whose features aren't built yet. They say so plainly, with what's coming and when: an empty
-// page that pretends would be worse than an honest one.
-
-export function ComingSoon(props: { title: string; what: string; when: string; needs?: string }) {
-  return (
-    <div className="page page-narrow">
-      <header className="page-head">
-        <h1>{props.title}</h1>
-        <p className="page-intro">{props.what}</p>
-      </header>
-      <p className="coming">
-        <span className="badge">{props.when}</span>
-        {props.needs && <span className="dim"> · {props.needs}</span>}
-      </p>
-    </div>
-  )
-}
-
-export const RoutinesPage = () => (
-  <ComingSoon
-    title="Routines"
-    what="Teach a multi-step routine by voice (“when I say study mode: close games, open my notes, do not disturb”), name it, and run it later. Saved across restarts and editable."
-    when="Coming in M6"
-  />
-)
-export const WatcherPage = () => (
-  <ComingSoon
-    title="Watcher"
-    what="Let it keep an eye on your screen and tell you when something happens (a download finishes, an error appears). Secrets on screen are blurred on this computer before anything is sent."
-    when="Coming in M5"
-  />
-)
-
 // Privacy & Safety: what stays here and what leaves, in plain words. All true today.
 export function PrivacyPage(props: { refusedThisWeek: number }) {
   const rows: Array<[string, string]> = [
