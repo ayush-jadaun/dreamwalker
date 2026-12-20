@@ -34,6 +34,7 @@ const api: DreamwalkerApi = {
   retryConnection: () => ipcRenderer.invoke(IPC.retryConnection),
   focusConfirmation: () => ipcRenderer.invoke(IPC.focusConfirmation),
   remoteInfo: () => ipcRenderer.invoke(IPC.remoteInfo),
+  resetRemote: () => ipcRenderer.invoke(IPC.resetRemote),
   debugDropLink: () => ipcRenderer.invoke(IPC.debugDropLink),
   debugCloseMain: () => ipcRenderer.invoke(IPC.debugCloseMain),
   debugWindows: () => ipcRenderer.invoke(IPC.debugWindows),

@@ -17,6 +17,8 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'graphite',
   userName: '',
   memory: true, // Arnav asked for it on (2026-10-19); the setting explains what it sends
+  remoteEnabled: true,
+  keepAwake: true,
   permissions: {}
 }
 
@@ -36,6 +38,8 @@ function sanitize(raw: unknown): Settings {
     theme: isTheme(r.theme) ? r.theme : DEFAULT_SETTINGS.theme,
     memory: typeof r.memory === 'boolean' ? r.memory : DEFAULT_SETTINGS.memory,
     userName: typeof r.userName === 'string' && validUserName(r.userName) ? r.userName.trim() : DEFAULT_SETTINGS.userName,
+    remoteEnabled: typeof r.remoteEnabled === 'boolean' ? r.remoteEnabled : DEFAULT_SETTINGS.remoteEnabled,
+    keepAwake: typeof r.keepAwake === 'boolean' ? r.keepAwake : DEFAULT_SETTINGS.keepAwake,
     permissions: sanitizePermissions(r.permissions)
   }
 }

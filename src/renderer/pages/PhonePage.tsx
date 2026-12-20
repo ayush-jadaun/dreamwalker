@@ -33,12 +33,13 @@ const EXAMPLES = [
 function RemoteCard() {
   const [info, setInfo] = useState<RemoteInfo | null>(null)
   const [show, setShow] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     void window.dreamwalker.remoteInfo().then(setInfo).catch(() => {})
     return window.dreamwalker.onRemoteStatus(setInfo)
   }, [])
   if (!info) return null
-  if (!info.pairUrl) {
+  if (!info.available) {
     return (
       <section className="setting">
         <h2 className="rail-label">Phone remote</h2>
@@ -46,26 +47,68 @@ function RemoteCard() {
       </section>
     )
   }
-  const qr = qrcode(0, 'M')
-  qr.addData(info.pairUrl)
-  qr.make()
+  const save = (patch: { remoteEnabled?: boolean; keepAwake?: boolean }): void => {
+    setError(null)
+    window.dreamwalker.updateSettings(patch).catch((err: unknown) => setError(cleanError(err)))
+  }
+  const reset = (): void => {
+    setError(null)
+    window.dreamwalker
+      .resetRemote()
+      .then((next) => {
+        setInfo(next)
+        setShow(true) // the new code, ready to scan
+      })
+      .catch((err: unknown) => setError(cleanError(err)))
+  }
+  const toggle = (key: 'remoteEnabled' | 'keepAwake', title: string, hint: string) => (
+    <label className="toggle">
+      <input type="checkbox" checked={info[key === 'remoteEnabled' ? 'enabled' : 'keepAwake']} onChange={(e) => save({ [key]: e.target.checked })} />
+      <span className="switch" aria-hidden="true" />
+      <span>
+        <strong>{title}</strong>
+        <small>{hint}</small>
+      </span>
+    </label>
+  )
+  let qrSvg: string | null = null
+  if (show && info.pairUrl) {
+    const qr = qrcode(0, 'M')
+    qr.addData(info.pairUrl)
+    qr.make()
+    qrSvg = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })
+  }
   return (
     <section className="setting">
-      <h2 className="rail-label">Phone remote {info.relay ? (info.online ? '· online' : '· connecting…') : ''}</h2>
+      <h2 className="rail-label">Phone remote {info.enabled && info.relay ? (info.online ? '· online' : '· connecting…') : ''}</h2>
       <p className="setting-hint">
         Control this laptop from your phone, from anywhere: type or say what you want (“open Docker”, “send me the deck”,
         “lock my laptop”), get files, and answer its questions there. Scan the code with the phone’s camera, open the link,
-        then “Add to Home Screen”. Risky actions still ask you first, on the phone. Keep this code private: it is the key.
+        then “Add to Home Screen”. Everything asked from the phone runs in caution mode: every change asks first, and only
+        a paired phone’s signed answer counts. Keep this code private: it is the key.
       </p>
-      {show ? (
-        <div className="remote-qr" style={{ background: '#fff', padding: 12, borderRadius: 12, width: 232 }} dangerouslySetInnerHTML={{ __html: qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) }} />
+      {toggle('remoteEnabled', 'Phone remote on', 'Off: no connection to the relay and no local server; phones can’t reach this laptop.')}
+      {info.enabled && info.relay
+        ? toggle('keepAwake', 'Keep awake while the phone remote is on', 'Stops Windows sleeping when idle. Closing the lid or a battery saver still puts it to sleep.')
+        : null}
+      {qrSvg ? (
+        <div className="remote-qr" style={{ background: '#fff', padding: 12, borderRadius: 12, width: 232 }} dangerouslySetInnerHTML={{ __html: qrSvg }} />
       ) : null}
-      <p>
-        <button className="btn" onClick={() => setShow(!show)}>
-          {show ? 'Hide the code' : 'Show pairing QR code'}
-        </button>
-        {info.relay ? <span className="setting-hint"> {info.relay.replace(/^https?:\/\//, '')}</span> : null}
-      </p>
+      {info.enabled ? (
+        <p>
+          <button className="btn" onClick={() => setShow(!show)}>
+            {show ? 'Hide the code' : 'Show pairing QR code'}
+          </button>{' '}
+          <button className="btn" onClick={reset}>
+            Reset pairing code
+          </button>
+          <span className="setting-hint">
+            {' '}
+            {info.paired} phone{info.paired === 1 ? '' : 's'} paired{info.relay ? ` · ${info.relay.replace(/^https?:\/\//, '')}` : ''}
+          </span>
+        </p>
+      ) : null}
+      {error && <p className="err">{error}</p>}
     </section>
   )
 }

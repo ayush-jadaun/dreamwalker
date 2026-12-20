@@ -23,6 +23,7 @@ export const IPC = {
   retryConnection: 'link:retry', // Home's "Retry" when offline
   focusConfirmation: 'confirm:focus', // bring the confirmation dialog to the front (never answers it)
   remoteInfo: 'remote:info', // the phone remote: relay, online, pairing link
+  resetRemote: 'remote:reset', // a new pairing code: every phone paired so far is cut off
   // Only answered when main runs with DREAMWALKER_DEBUG=1 (tests). Otherwise invoke() just fails.
   debugDropLink: 'debug:drop-link',
   debugCloseMain: 'debug:close-main',
@@ -128,6 +129,8 @@ export interface Settings {
   theme: Theme
   userName: string // for the greeting ("Good evening, Arnav."); empty = no name
   memory: boolean // remember across days: a short note about recent sessions goes to each NEW conversation
+  remoteEnabled: boolean // the phone remote: off = no relay connection, no local server
+  keepAwake: boolean // keep the laptop from sleeping while the phone remote is on
   // Tool name → policy. Missing = the default (low risk runs, high risk asks). Caution mode still
   // asks even for 'allow' (docs/build-log/07-gatekeeper-ledger-tools.md).
   permissions: Record<string, ToolPolicy>
@@ -297,10 +300,14 @@ export interface PhoneStatus {
 // The phone remote (main/phoneBridge.ts), as the Phone page shows it. pairUrl holds the pairing code:
 // it is shown as a QR code for the user's own phone and never logged.
 export interface RemoteInfo {
+  enabled: boolean // the on/off switch (settings.remoteEnabled)
+  available: boolean // false when DW_RELAY=off and DW_PORT=0: there is nothing to switch on
+  keepAwake: boolean // settings.keepAwake
   relay: string | null
   online: boolean // the laptop is connected to the relay right now
   localPort: number | null
   pairUrl: string | null
+  paired: number // phones whose signed approvals this laptop trusts
 }
 
 // Home's "Today" card and Go-to tiles: counts from the Ledger (this computer's history).
@@ -364,6 +371,7 @@ export interface DreamwalkerApi {
   retryConnection(): Promise<void>
   focusConfirmation(): Promise<void>
   remoteInfo(): Promise<RemoteInfo>
+  resetRemote(): Promise<RemoteInfo> // new pairing code; old phones must scan again
   // Test hook for B6: close the Gemini connection as if the network died. Rejects unless main was
   // started with DREAMWALKER_DEBUG=1, so in a normal run a page script can't use it.
   debugDropLink(): Promise<void>

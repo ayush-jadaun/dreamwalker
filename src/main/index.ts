@@ -1,7 +1,7 @@
 // MAIN PROCESS: the Node.js side. Exactly one of these runs. It has full OS access.
 // Later the Link, Brain, Gatekeeper, Hands and Ledger all live under src/main/.
 
-import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, session } from 'electron'
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, powerSaveBlocker, session } from 'electron'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -380,6 +380,14 @@ const brain = new Brain(
       requestSoFar = ''
       replySoFar = ''
       current = newRequest('voice') // a new request starts trusted; sayText() switches the source to 'text'
+      // Except while the phone is in control (a phone command, or Gemini restarting its reply to one):
+      // caution mode for the whole request. Nobody is at the laptop, and the pairing code could have leaked,
+      // so every change asks first (on the phone, signed), even tools set to always allow.
+      if (remote?.commandActive) {
+        current.source = 'remote'
+        current.tainted = true
+        current.taintedBy = 'remote'
+      }
     }
   },
   {
@@ -957,29 +965,104 @@ function offerToPhone(r: ToolCallResult): void {
 }
 
 // The pairing code: made once, kept in userData, so the phone stays paired across restarts. It is the
-// only key to the remote (the relay stores only its hash), so it never goes in logs or git.
-function remotePairing(): { token: string } {
-  const file = join(app.getPath('userData'), 'remote.json')
+// only key to the remote (the relay stores only its hash), so it never goes in logs or git. Next to it, the
+// public keys of the phones that paired (their approvals are signed); a new code (`fresh`) forgets them.
+interface RemotePairing {
+  token: string
+  keys: string[]
+}
+const remoteFile = (): string => join(app.getPath('userData'), 'remote.json')
+const saveRemotePairing = (p: RemotePairing): void => writeFileSync(remoteFile(), JSON.stringify(p), { mode: 0o600 })
+function remotePairing(fresh = false): RemotePairing {
   try {
-    const saved = JSON.parse(readFileSync(file, 'utf8')) as { token?: unknown }
-    if (typeof saved.token === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(saved.token)) return { token: saved.token }
+    const saved = JSON.parse(readFileSync(remoteFile(), 'utf8')) as { token?: unknown; keys?: unknown }
+    if (!fresh && typeof saved.token === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(saved.token)) {
+      const keys = Array.isArray(saved.keys) ? saved.keys.filter((k): k is string => typeof k === 'string') : []
+      return { token: saved.token, keys }
+    }
   } catch {
     /* first run */
   }
-  const token = randomBytes(24).toString('base64url')
-  writeFileSync(file, JSON.stringify({ token }), { mode: 0o600 })
-  return { token }
+  const pairing = { token: randomBytes(24).toString('base64url'), keys: [] }
+  saveRemotePairing(pairing)
+  return pairing
 }
 let remoteStatus: RemoteStatus | null = null
 function remoteInfo(): RemoteInfo {
   const s = remoteStatus ?? remote?.status ?? null
   const base = s?.relay ?? (s?.localPort ? `http://localhost:${s.localPort}` : null)
   return {
+    enabled: settings.remoteEnabled,
+    available: REMOTE.relay !== null || REMOTE.localPort !== null,
+    keepAwake: settings.keepAwake,
     relay: s?.relay ?? null,
     online: !!s?.relayOnline,
     localPort: s?.localPort ?? null,
-    pairUrl: base && remote ? `${base}/#t=${remote.token}` : null
+    pairUrl: base && remote ? `${base}/#t=${remote.token}` : null,
+    paired: s?.paired ?? 0
   }
+}
+
+// The remote on/off switch (Phone page). Off = no relay connection and no local server at all.
+// The bridge's callbacks are module-level, so starting it again (on, or a new pairing code) is just this.
+function setRemote(on: boolean): void {
+  remote?.stop()
+  remote = undefined
+  remoteStatus = null
+  if (on && (REMOTE.relay || REMOTE.localPort)) {
+    const pairing = remotePairing()
+    const bridge: PhoneBridge = startPhoneBridge({
+      token: pairing.token,
+      keys: pairing.keys,
+      onKeys: (keys) => saveRemotePairing({ token: pairing.token, keys }),
+      relayUrl: REMOTE.relay,
+      port: REMOTE.localPort,
+      onContacts: (list) => setRemoteContacts(list), // contacts the user shares from the phone (local only)
+      onCommand: remoteCommand,
+      onStop: () => brain.stopNow(),
+      onUpload: (name, data) => saveInDownloads(name, data),
+      onStatus: (status) => {
+        if (remote !== bridge) return // a stopped bridge saying goodbye (always async, so `bridge` is set)
+        remoteStatus = status
+        send(IPC.remoteStatus, remoteInfo())
+      }
+    })
+    remote = bridge
+  }
+  keepAwake()
+  send(IPC.remoteStatus, remoteInfo())
+}
+
+// "Keep awake while the phone remote is on": stops Windows sleeping when idle, so the phone can still reach
+// it. It can't stop a closed lid or a battery-saver policy from putting it to sleep.
+let awakeBlocker: number | null = null
+function keepAwake(): void {
+  const want = settings.keepAwake && !!remote?.status.relay
+  if (want && awakeBlocker === null) awakeBlocker = powerSaveBlocker.start('prevent-app-suspension')
+  if (!want && awakeBlocker !== null) {
+    powerSaveBlocker.stop(awakeBlocker)
+    awakeBlocker = null
+  }
+}
+
+// A phone command (the bridge's onCommand).
+function remoteCommand(text: string): void {
+  console.log('[remote] a command from the phone')
+  // A new command while a question is open on the phone = the user moved on: that's a no (never a yes).
+  if (confirmer.pending) confirmer.heardAnswer('no')
+  // Same message twice in a row (a double tap): once is enough.
+  if (text === lastCommand.text && Date.now() - lastCommand.at < 5000) return
+  lastCommand = { text, at: Date.now() }
+  // Still working out the last one (no answer yet, or a tool running)? Then this one waits for that
+  // answer, like messages in a chat: text turns sent to Gemini mid-turn left it silent until the
+  // watchdog (4 commands in 1 s, 2026-10-29). Several waiting ones go together, as one turn.
+  if (brain.state === 'thinking' || heldCommand) {
+    heldCommand = heldCommand ? `${heldCommand}. Also: ${text}` : text
+    heldTimer ??= setTimeout(releaseWhenFree, 60_000) // never held forever
+    remote?.emit({ type: 'event', msg: 'got it: next, after this answer' })
+    return
+  }
+  sendCommand(text)
 }
 
 // Phone commands that arrived while the agent was still thinking (see onCommand in registerIpc).
@@ -1221,7 +1304,13 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
   }
   // Say WHAT outside content it read, not a generic list.
   if (decision.verdict === 'ask' && ctx.tainted && decision.reason.startsWith('it just read')) {
-    decision = { ...decision, reason: `it just read ${sourceWords(ctx.taintedBy) ?? 'outside content'}, which could contain hidden instructions` }
+    decision = {
+      ...decision,
+      reason:
+        ctx.taintedBy === 'remote'
+          ? 'it was asked from the phone remote, so every change needs your OK'
+          : `it just read ${sourceWords(ctx.taintedBy) ?? 'outside content'}, which could contain hidden instructions`
+    }
   }
 
   // Rule 1 of the Ledger: write it down BEFORE anything happens (denials too: they're history).
@@ -1355,7 +1444,7 @@ async function applySettings(patch: unknown): Promise<Settings> {
     if (!isTheme(p.theme)) throw new Error('theme must be graphite or ember')
     next.theme = p.theme
   }
-  for (const key of ['wakeWordEnabled', 'voiceBargeIn', 'edgeGlow', 'companion', 'memory'] as const) {
+  for (const key of ['wakeWordEnabled', 'voiceBargeIn', 'edgeGlow', 'companion', 'memory', 'remoteEnabled', 'keepAwake'] as const) {
     if (!(key in p)) continue
     if (typeof p[key] !== 'boolean') throw new Error(`${key} must be true or false`)
     next[key] = p[key]
@@ -1382,12 +1471,18 @@ async function applySettings(patch: unknown): Promise<Settings> {
   const renamed = next.agentName !== settings.agentName
   const wakeChanged = renamed || next.wakeWordEnabled !== settings.wakeWordEnabled
   const themeChanged = next.theme !== settings.theme
+  const remoteChanged = next.remoteEnabled !== settings.remoteEnabled
   settings = next
   setAgentName(settings.agentName)
   saveSettings(settings)
   send(IPC.settings, settings)
 
   if (wakeChanged) applyWakePhrase()
+  if (remoteChanged) setRemote(settings.remoteEnabled)
+  else {
+    keepAwake()
+    send(IPC.remoteStatus, remoteInfo())
+  }
   glow.setEnabled(settings.edgeGlow)
   companion.setVisible(settings.companion)
   tray.refreshMenu()
@@ -1523,7 +1618,7 @@ function registerIpc(): void {
     }
     brain.textInput()
     requestSoFar = text
-    current.source = 'text'
+    if (current.source !== 'remote') current.source = 'text' // a phone command stays 'remote' (replyStarted)
     heardUntil = Date.now()
     timeline.typed(text)
     // Gemini only transcribes AUDIO, so typed text would never show up in the conversation.
@@ -1555,38 +1650,17 @@ function registerIpc(): void {
 
   // Remote control from the phone (M7): through the always-on relay (no tunnel, no same network), or a
   // local server for your own tunnel. Same PWA either way (shared/remotePwa.ts).
-  const pairing = remotePairing()
-  remote = startPhoneBridge({
-    token: pairing.token,
-    relayUrl: REMOTE.relay,
-    port: REMOTE.localPort,
-    onContacts: (list) => setRemoteContacts(list), // contacts the user shares from the phone (local only)
-    onCommand: (text) => {
-      console.log('[remote] a command from the phone')
-      // A new command while a question is open on the phone = the user moved on: that's a no (never a yes).
-      if (confirmer.pending) confirmer.heardAnswer('no')
-      // Same message twice in a row (a double tap): once is enough.
-      if (text === lastCommand.text && Date.now() - lastCommand.at < 5000) return
-      lastCommand = { text, at: Date.now() }
-      // Still working out the last one (no answer yet, or a tool running)? Then this one waits for that
-      // answer, like messages in a chat: text turns sent to Gemini mid-turn left it silent until the
-      // watchdog (4 commands in 1 s, 2026-10-29). Several waiting ones go together, as one turn.
-      if (brain.state === 'thinking' || heldCommand) {
-        heldCommand = heldCommand ? `${heldCommand}. Also: ${text}` : text
-        heldTimer ??= setTimeout(releaseWhenFree, 60_000) // never held forever
-        remote?.emit({ type: 'event', msg: 'got it: next, after this answer' })
-        return
-      }
-      sendCommand(text)
-    },
-    onStop: () => brain.stopNow(),
-    onUpload: (name, data) => saveInDownloads(name, data),
-    onStatus: (status) => {
-      remoteStatus = status
-      send(IPC.remoteStatus, remoteInfo())
-    }
-  })
+  setRemote(settings.remoteEnabled)
   ipcMain.handle(IPC.remoteInfo, () => remoteInfo())
+  // A new pairing code: the relay room is named by the code, so old phones lose the laptop at once; the
+  // phone keys go too. Phones still connected are told to scan again (the PWA's "wrong code" screen).
+  ipcMain.handle(IPC.resetRemote, async (): Promise<RemoteInfo> => {
+    await remote?.revoke()
+    remotePairing(true)
+    console.log('[remote] new pairing code: every phone must scan the QR code again')
+    setRemote(settings.remoteEnabled)
+    return remoteInfo()
+  })
 
   // Same path as a Gemini reply, minus Gemini: proves Mouth + IPC work on their own.
   ipcMain.handle(IPC.playTestTone, async () => {
