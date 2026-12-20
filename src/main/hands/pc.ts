@@ -14,7 +14,8 @@
 // Dreamwalker never clicks or types into its own windows (incl. the confirmation dialog).
 
 import { resolveWindowTitle } from './screen'
-import { isWindows, NOT_WINDOWS } from './windows'
+import { isWindows } from './windows'
+import { isMac, NOT_SUPPORTED } from './mac'
 import { bringToFront, clickAt, focusElement, listElements, navigateTop, parseRect, selectAll, pressElement, scrollAt, typeText, whatIsAt, windowRect } from './pcinput'
 import { isRiskyName, matchElements, parseElements, shots, toPhysical, type UiElement } from './pcmap'
 import type { Tool } from './tool'
@@ -82,7 +83,10 @@ export function pcTools(): Tool[] {
     effect: 'read',
     untrustedOutput: true, // the names come from the app: outside text
     async run(args) {
-      if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+      if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
+      // ponytail: no macOS accessibility-tree reader yet (System Events' "entire contents" is slow and
+      // patchy); screenshot + click by position covers it. Add an AXUIElement walker if clicks by id matter on Mac.
+      if (isMac) return { ok: false, error: "On a Mac I can't list an app's controls yet. Use take_screenshot with that window, then pc_click with x, y." }
       try {
         const title = await resolveWindowTitle(str(args.window))
         if (typeof title !== 'string') return { ok: false, error: title.error }
@@ -139,7 +143,7 @@ export function pcTools(): Tool[] {
       return `${args.right === true ? 'Right-click' : args.double === true ? 'Double-click' : 'Click'} ${t.label}`
     },
     async run(args) {
-      if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+      if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
       try {
         const t = targets.get(keyOf(args)) ?? (await resolveClick(args))
         const right = args.right === true
@@ -192,7 +196,7 @@ export function pcTools(): Tool[] {
       return `Type "${str(args.text).slice(0, 100)}"${where}${args.enter === true ? ' and press Enter' : ''}`
     },
     async run(args) {
-      if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+      if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
       try {
         let text = typeof args.text === 'string' ? args.text : ''
         if (!text) return { ok: false, error: 'No text to type.' }
@@ -251,7 +255,7 @@ export function pcTools(): Tool[] {
     effect: 'write',
     describe: (args) => `Scroll ${str(args.direction) === 'up' ? 'up' : 'down'} in "${str(args.window)}"`,
     async run(args) {
-      if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+      if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
       try {
         const title = await resolveWindowTitle(str(args.window))
         if (typeof title !== 'string') return { ok: false, error: title.error }

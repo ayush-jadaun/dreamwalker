@@ -62,14 +62,19 @@ export class Terminals {
     })
   }
 
-  /** A new PowerShell in `cwd`, shown in the window. */
+  /** A new PowerShell (macOS: the login shell) in `cwd`, shown in the window. */
   async openShell(cwd: string): Promise<ConsoleTab> {
     this.trim()
     const { spawn } = await import('node-pty')
     const env = { ...process.env } as Record<string, string>
     for (const k of Object.keys(env)) if (/^(AZURE_OPENAI_API_KEY|ELECTRON_)/.test(k)) delete env[k] // our secrets aren't the shell's
-    const s = this.add('shell', `PowerShell · ${cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd}`, cwd)
-    s.pty = spawn('powershell.exe', ['-NoLogo'], { name: 'xterm-256color', cols: s.screen.cols, rows: s.screen.rows, cwd, env, useConpty: true })
+    // macOS: the user's own shell (zsh by default), as a login shell so their PATH and prompt are there.
+    const mac = process.platform === 'darwin'
+    const shell = mac ? process.env.SHELL || '/bin/zsh' : 'powershell.exe'
+    const s = this.add('shell', `${mac ? (shell.split('/').pop() ?? 'zsh') : 'PowerShell'} · ${cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd}`, cwd)
+    s.pty = mac
+      ? spawn(shell, ['-l'], { name: 'xterm-256color', cols: s.screen.cols, rows: s.screen.rows, cwd, env })
+      : spawn('powershell.exe', ['-NoLogo'], { name: 'xterm-256color', cols: s.screen.cols, rows: s.screen.rows, cwd, env, useConpty: true })
     s.pty.onData((d) => this.output(s, d))
     s.pty.onExit(() => {
       s.alive = false

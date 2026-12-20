@@ -38,7 +38,8 @@ import { screenShareHooks } from './screenShare'
 import { coveredByGrant, decide } from './gatekeeper/gatekeeper'
 import { allTools, findTool, registerTools, toolDeclarations } from './hands'
 import { ledgerTools } from './hands/ledgerTools'
-import { startPowerShell } from './hands/process'
+import { startPowerShell, startProgram } from './hands/process'
+import { isMac, zshCommand } from './hands/mac'
 import { focusWindowTitled, isWindows } from './hands/windows'
 import { taskTools } from './hands/taskTools'
 import { phoneTools } from './hands/phone'
@@ -435,12 +436,17 @@ registerTools(routineTools(() => routines))
 // Each task is a PowerShell process streaming its output line by line (ForEach-Object passes each line
 // on as soon as it exists; Out-String would wait for the end). 30 min limit, output capped.
 const tasks = new TaskManager({
-  start: (command, folder) =>
-    startPowerShell('& ([scriptblock]::Create($env:DW_CMD)) 2>&1 | ForEach-Object { "$_" }', { cmd: command }, {
+  start: (command, folder) => {
+    if (isMac) {
+      const zsh = zshCommand(command) // macOS: zsh, same limits (hands/mac.ts)
+      return startProgram(zsh.file, zsh.args, { timeoutMs: 30 * 60_000, maxOutputBytes: 1024 * 1024, cwd: folder, env: zsh.env })
+    }
+    return startPowerShell('& ([scriptblock]::Create($env:DW_CMD)) 2>&1 | ForEach-Object { "$_" }', { cmd: command }, {
       timeoutMs: 30 * 60_000,
       maxOutputBytes: 1024 * 1024,
       cwd: folder
-    }),
+    })
+  },
   onChange: (list) => {
     send(IPC.tasks, list)
     refreshPresence()

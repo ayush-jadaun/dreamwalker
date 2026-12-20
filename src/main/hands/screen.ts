@@ -14,7 +14,8 @@ import { BrowserWindow, desktopCapturer, screen } from 'electron'
 import { findWindow } from './system'
 import { AI_NAME } from '../config'
 import type { Tool } from './tool'
-import { NOT_WINDOWS, captureWindow, isWindows } from './windows'
+import { captureWindow, isWindows } from './windows'
+import { isMac, NOT_SUPPORTED } from './mac'
 import { parseRect, windowRect } from './pcinput'
 import { shots, type ShotMap } from './pcmap'
 import { readFile, rm } from 'node:fs/promises'
@@ -126,7 +127,7 @@ async function matchWindow(query: string): Promise<{ id: string; name: string } 
 }
 
 async function oneWindow(query: string) {
-  if (!isWindows) return { ok: false as const, error: NOT_WINDOWS }
+  if (!isWindows && !isMac) return { ok: false as const, error: NOT_SUPPORTED }
   const ours = new Set(BrowserWindow.getAllWindows().map((w) => w.getMediaSourceId()))
   const list = async (thumbnailSize: { width: number; height: number }) =>
     (await desktopCapturer.getSources({ types: ['window'], thumbnailSize })).filter(
@@ -152,7 +153,8 @@ async function oneWindow(query: string) {
 
   const file = join(tmpdir(), `dreamwalker-window-${process.pid}-${Date.now()}.jpg`)
   try {
-    const r = await captureWindow(name, file, WINDOW_BOX.width, WINDOW_BOX.height)
+    // macOS: no PrintWindow; Electron's own window capture below does the job.
+    const r = isWindows ? await captureWindow(name, file, WINDOW_BOX.width, WINDOW_BOX.height) : ({ error: 'failed' } as const)
     if (!('error' in r)) {
       const [w, h] = r.size.split('x').map(Number)
       await remember(w, h)
