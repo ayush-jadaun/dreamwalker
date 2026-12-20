@@ -3,6 +3,8 @@
 // is?"). This goes into the live assistant's instructions and to the document writer when the topic is
 // the app itself. Keep it TRUE: every line here is something the app really does.
 
+import { AI } from './config.ts'
+
 // The current name ("Orbi"), kept up to date by main/index.ts, for callers that don't have the settings.
 let currentName = 'Dreamwalker'
 export const setAgentName = (name: string): void => {
@@ -15,7 +17,7 @@ export function aboutDreamwalker(agentName: string = currentName): string {
     `About yourself: you are ${agentName}, the voice of Dreamwalker, a desktop voice assistant for Windows (an Electron app)`,
     'built for the Softablitz 2026 problem statement "Be the Dreamwalker".',
     'How it works: the wake word ("Hey ' + agentName + '") is recognised on the computer itself (sherpa-onnx), so nothing is sent',
-    'until it is said; then the voice goes to Gemini Live, which talks back and calls tools.',
+    `until it is said; then the voice goes to ${AI === 'azure' ? 'Azure OpenAI realtime (gpt-realtime)' : 'Gemini Live'}, which talks back and calls tools.`,
     'What it can do: open apps, windows and websites; see a window\'s buttons and links (Windows UI Automation) and click, type,',
     'scroll and press keys; take screenshots; manage files; write Word documents and PowerPoint decks; search the web; run',
     'long jobs in the background, including a research agent that writes a report while the conversation goes on; control an',

@@ -3,7 +3,7 @@
 A desktop voice assistant for Softablitz 2026 (problem statement: **Be the Dreamwalker**). You say its
 name ("Hey Orbi"), talk to it, and it works your Windows PC and your Android phone for you: files, apps,
 windows, volume, the browser, YouTube, Word and PowerPoint, Gmail and Calendar, calls and texts. It is
-built on the Gemini Live API and is designed to stay correct when things go wrong: dropped connections,
+built on a live speech-to-speech model (Azure OpenAI `gpt-realtime`, or the Gemini Live API) and is designed to stay correct when things go wrong: dropped connections,
 retries, misheard words and instructions hidden in web pages or emails.
 
 **Team WeHateDSA (ID 95):** Ayush Jadaun (lead, UI), Arnav Raj (agent core), Abhay Agarwal (tools, phone,
@@ -74,19 +74,45 @@ a file to put it in the laptop's Downloads. Names may be rough: apps, windows an
 
 ## Run it (Windows)
 
-You need Node.js 24+, the Google Cloud CLI, and access to a Google Cloud project with Vertex AI enabled.
+You need Node.js 24+ and one AI provider: **Azure OpenAI** (an API key) or **Gemini on Vertex AI** (your
+gcloud login).
 
 ```bash
 npm install
 npm run models                      # once: wake-word model (5 MB)
 npm run tools                       # once, for the phone: Google's adb (platform-tools)
-gcloud auth application-default login
 npm run dev
 ```
 
-There is no API key anywhere: Gemini is reached with your own gcloud login (Application Default
-Credentials). By default it uses project `dreamwalker-softablitz` in `us-central1`; to use your own project,
-set `DREAMWALKER_GCP_PROJECT` (and `DREAMWALKER_GCP_LOCATION`) before `npm run dev`.
+### AI provider
+
+`DREAMWALKER_AI=azure|gemini` picks it. Default: `azure` when the Azure endpoint and key below are set,
+otherwise `gemini`. The app reads a `.env` file in the folder you start it from (it is gitignored; never
+commit it). Variables already set in the environment win over the file.
+
+**Azure OpenAI** (Azure AI Foundry resource). Deploy two models in the resource, both *Global Standard*:
+`gpt-realtime-2.1` (the voice) and `gpt-5.4-mini` (documents, research, web search, screen watch, memory
+summaries). Then create `.env`:
+
+```bash
+AZURE_OPENAI_ENDPOINT=https://<your-resource>.openai.azure.com
+AZURE_OPENAI_API_KEY=<key 1 from the resource's Keys and Endpoint page>
+AZURE_REALTIME_DEPLOYMENT=gpt-realtime-2.1   # your deployment NAME (defaults shown)
+AZURE_TEXT_DEPLOYMENT=gpt-5.4-mini
+# optional: DREAMWALKER_AZURE_VOICE=marin (or shimmer, coral, sage...), AZURE_TRANSCRIBE_MODEL=whisper-1
+```
+
+Check it with `npm run smoke:azure` (real calls, a few cents). Azure is **paid per token**, not per minute:
+every reply re-reads the instructions and the ~70 tool descriptions (about 7k tokens, half of it usually
+cached), plus the conversation so far; audio costs more per token than text; and each web search reads
+~8-17k tokens of results. A 5-turn test (tools, a screenshot, a drop, a document) used ~74k input tokens
+(58k cached) and ~1.4k output tokens. See [docs/build-log/14-azure.md](docs/build-log/14-azure.md).
+
+**Gemini (Vertex AI).** Needs the Google Cloud CLI and a project with Vertex AI enabled:
+`gcloud auth application-default login`. No API key: Gemini is reached with your gcloud login
+(Application Default Credentials). By default it uses project `dreamwalker-softablitz` in `us-central1`;
+to use your own, set `DREAMWALKER_GCP_PROJECT` (and `DREAMWALKER_GCP_LOCATION`). With `DREAMWALKER_AI=gemini`
+the Azure settings are ignored.
 
 - **Gmail, Calendar, Drive:** one-time setup in [docs/google-setup.md](docs/google-setup.md).
 - **Phone:** turn on USB debugging, plug it in (or pair over Wi-Fi), and say "connect my phone".
@@ -100,9 +126,9 @@ state and send audio. Tools are never exposed to the windows.
 
 | Part | Folder | Job |
 |---|---|---|
-| Ear, Mouth | `src/renderer/audio/` | Mic at 16 kHz to Gemini, Gemini's voice to the speakers |
+| Ear, Mouth | `src/renderer/audio/` | Mic at 16 kHz to the model, its 24 kHz voice to the speakers |
 | Wake | `src/main/wake/` | Offline wake word and the noise gate |
-| Link | `src/main/link/` | The Gemini Live connection, resumption and the outbox |
+| Link | `src/main/link/` | The live connection (`gemini.ts` or `azure.ts`, one contract in `link.ts`), reconnects and the outbox |
 | Brain | `src/main/brain/` | The conversation state machine |
 | Gatekeeper | `src/main/gatekeeper/` | Risk policy, caution mode, confirmations |
 | Ledger | `src/main/ledger/` | SQLite record of every action, idempotency keys, undo |
@@ -117,7 +143,8 @@ The docs in [`docs/`](docs/README.md) explain each part, the design decisions an
 ### Runtime libraries and APIs
 | Library / API | Version | License | What for |
 |---|---|---|---|
-| `@google/genai` | 2.30.0 | Apache-2.0 | Gemini Live API (voice) and the search / document calls |
+| `@google/genai` | 2.30.0 | Apache-2.0 | Gemini Live API (voice) and the search / document calls (Gemini provider) |
+| Azure OpenAI realtime + Responses APIs | web APIs | Azure terms | Voice (`gpt-realtime-2.1`) and the text jobs (`gpt-5.4-mini`, incl. its `web_search` tool), over Node's built-in WebSocket and fetch: no extra package (Azure provider) |
 | `sherpa-onnx-node` | 1.13.8 | Apache-2.0 | On-device wake word and spoken yes/no answers to confirmations |
 | sherpa-onnx KWS model (zipformer, gigaspeech 3.3M int8) | kws-models release | Apache-2.0 | The wake-word model, downloaded by `npm run models` |
 | `docx` | 9.13.0 | MIT | Writes Word documents |
@@ -147,4 +174,4 @@ Build tools (not shipped): Electron, electron-vite, Vite, `@vitejs/plugin-react`
 |---|---|
 | Claude Code (Claude Opus) | AI coding assistant used throughout development: code, tests and docs |
 | Claude Design | Designed the companion face and the Home screen; the face renderer is a TypeScript port of its reference code (`docs/design/`) |
-| Gemini Live (`gemini-3.8-live`), Gemini Flash | The assistant's brain at runtime: that is the product, as the PS asks |
+| Azure OpenAI `gpt-realtime-2.1` + `gpt-5.4-mini`, or Gemini Live (`gemini-3.8-live`) + Gemini Flash | The assistant's brain at runtime: that is the product, as the PS asks |

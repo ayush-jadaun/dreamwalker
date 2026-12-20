@@ -4,9 +4,9 @@
 // announced out loud when it's done.
 //
 // What it does, step by step (each step is one line of the task's output):
-//   1. plan 3-5 Google searches for the topic          (Gemini Flash, JSON out)
-//   2. run them                                        (hands/web.ts searchWeb, grounded in Google)
-//   3. write the document from what came back          (Gemini Flash, JSON out: title + sections)
+//   1. plan 3-5 web searches for the topic             (Gemini Flash or Azure gpt-5.4-mini, JSON out)
+//   2. run them                                        (hands/web.ts searchWeb)
+//   3. write the document from what came back          (agent/writer.ts, JSON out: title + sections)
 //   4. save it as Word / PowerPoint / text             (hands/office.ts), never overwriting
 //
 // Safety: it can only search and write ONE new file in the user's folders. Web pages are written by
@@ -14,11 +14,12 @@
 // document: the agent has no other tools, and the live assistant only sees "saved X" when it ends.
 
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai'
+import { azureJson } from './azureText'
 import { retryBusy } from './retry'
 import { draftDocument } from './writer'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { GEMINI } from '../config'
+import { AI, GEMINI } from '../config'
 import { resolveInside } from '../hands/files'
 import { kindOf, slidesFile, wordFile, type Section } from '../hands/office'
 import type { RunningProgram, RunResult } from '../hands/process'
@@ -35,22 +36,29 @@ interface Finding {
   sources: { title: string; url: string }[]
 }
 
-async function plan(topic: string, details: string): Promise<string[]> {
+export async function plan(topic: string, details: string): Promise<string[]> {
+  const ask =
+    `Plan 3 to 5 Google searches to research this for a short report.\nTopic: ${topic}\n` +
+    (details ? `What the user wants in it: ${details}\n` : '') +
+    'Make each search specific and different (prices, comparisons, reviews, recent news...). Return the search queries.'
+  if (AI === 'azure') {
+    const schema = { type: 'object', properties: { queries: { type: 'array', items: { type: 'string' } } }, required: ['queries'], additionalProperties: false }
+    const r = await retryBusy(() => azureJson<{ queries?: unknown }>({ prompt: ask, schema: { name: 'searches', schema } }))
+    return onlyQueries(r.queries)
+  }
   const r = await retryBusy(() => ai().models.generateContent({
     model: GEMINI.searchModel,
-    contents:
-      `Plan 3 to 5 Google searches to research this for a short report.\nTopic: ${topic}\n` +
-      (details ? `What the user wants in it: ${details}\n` : '') +
-      'Make each search specific and different (prices, comparisons, reviews, recent news...). Return the search queries.',
+    contents: ask,
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
       responseMimeType: 'application/json',
       responseSchema: { type: Type.ARRAY, items: { type: Type.STRING } }
     }
   }))
-  const queries = JSON.parse(r.text ?? '[]') as unknown
-  return Array.isArray(queries) ? queries.filter((q): q is string => typeof q === 'string' && q.trim() !== '').slice(0, 5) : []
+  return onlyQueries(JSON.parse(r.text ?? '[]'))
 }
+const onlyQueries = (queries: unknown): string[] =>
+  Array.isArray(queries) ? queries.filter((q): q is string => typeof q === 'string' && q.trim() !== '').slice(0, 5) : []
 
 async function compose(topic: string, details: string, findings: Finding[], slides: boolean): Promise<{ title: string; sections: Section[] }> {
   const notes = findings
@@ -147,7 +155,7 @@ export function researchTools(tasks: () => TaskManager): Tool[] {
       required: ['topic', 'format']
     },
     risk: 'low',
-    effect: 'upload', // the searches go to Google
+    effect: 'upload', // the searches go to Google or Azure
     async describe(args) {
       const format = (['word', 'slides', 'text'] as const).find((f) => f === args.format) ?? 'word'
       const file = await freeFile(String(args.name ?? args.topic ?? ''), format)

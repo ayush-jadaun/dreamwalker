@@ -42,7 +42,7 @@ which part to look at.
 | **Ear** | renderer | Mic → wake word → stream audio out; notice when the user starts talking | B1, B2 |
 | **Mouth** | renderer | Play the AI's voice smoothly; throw away queued audio on interrupt | B1, B2 |
 | **Face** | renderer | React UI: state, transcript, confirm buttons, ledger, undo | B1, B4 |
-| **Link** | main | Keep the connection to Gemini alive; reconnect without the user noticing | B6, A1 |
+| **Link** | main | Keep the connection to the model (Gemini Live or Azure OpenAI realtime) alive; reconnect without the user noticing | B6, A1 |
 | **Brain** | main | State machine; turns events into decisions | B1, A2 |
 | **Gatekeeper** | main | Permission checks, confirmations, prompt-injection defence | B3, B4, C2 |
 | **Hands** | main | The actual tools that change the world | B3, A3, A4 |
@@ -187,7 +187,7 @@ dreamwalker/
   src/
     main/                ← Node side (full OS access)
       index.ts           app start, create window
-      link/              Gemini Live connection + reconnect
+      link/              live connection (gemini.ts | azure.ts, contract in link.ts) + reconnect
       brain/             state machine
       gatekeeper/        permissions, confirmation, taint
       hands/             tools, one file per group (files.ts, system.ts, phone.ts...)
