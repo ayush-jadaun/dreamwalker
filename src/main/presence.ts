@@ -87,7 +87,8 @@ const SOURCES: Record<string, string> = {
   list_windows: 'window titles',
   list_tasks: 'task output',
   get_task_output: 'task output',
-  task_announcement: 'task output'
+  task_announcement: 'task output',
+  remote: 'a command sent from the phone remote' // not outside content, but treated the same (caution mode)
 }
 export function sourceWords(tool: string | null): string | null {
   if (!tool) return null

@@ -24,7 +24,7 @@ export type ActionStatus =
   | 'undone' // done, then reversed
   | 'undo_failed' // tried to reverse it and couldn't (note says why)
 
-export type ActionSource = 'voice' | 'text' | 'routine' | 'watcher' | 'ui' | 'system'
+export type ActionSource = 'voice' | 'text' | 'remote' | 'routine' | 'watcher' | 'ui' | 'system' // remote = a phone command
 
 export interface LedgerEntry {
   id: number
