@@ -43,6 +43,7 @@ import { taskTools } from './hands/taskTools'
 import { phoneTools } from './hands/phone'
 import { remoteTools } from './hands/remote'
 import { claudeTools } from './hands/claude'
+import { FactStore, memoryTools } from './hands/remember'
 import { terminalTools } from './hands/shell'
 import { Terminals, markQuitting } from './terminals'
 import { RoutineStore, routineTools, routinesInstruction } from './hands/routines'
@@ -468,6 +469,12 @@ registerTools(
   })
 )
 registerTools(terminalTools(() => terminals))
+// Long-term memory the user controls (hands/remember.ts): remembered facts + search over saved sessions.
+let factStore: FactStore | null = null
+function facts(): FactStore {
+  return (factStore ??= new FactStore(join(app.getPath('userData'), 'facts.json')))
+}
+registerTools(memoryTools({ facts, sessionsDir: () => sessionsDir(), agentName: () => settings.agentName }))
 registerTools(researchTools(() => tasks))
 // Screen watch (A6, agent/watch.ts): small pictures (1024 px) are enough to read a status.
 registerTools(watchTools(() => tasks, () => screenJpeg(1024, 60)))
@@ -675,7 +682,8 @@ const linkEvents: LinkEvents = {
 // Asked at each NEW conversation (a resumed one keeps the instructions it started with).
 const linkInstructions = (): string => {
   const memory = settings.memory ? memoryInstruction(memoryNote) : ''
-  const extra = [memory, routinesInstruction(routines)].filter(Boolean).join('\n\n')
+  // Facts the user explicitly asked to keep are always in (the setting is about automatic notes).
+  const extra = [facts().instruction(), memory, routinesInstruction(routines)].filter(Boolean).join('\n\n')
   return extra ? `${systemInstruction(settings.agentName)}\n\n${extra}` : systemInstruction(settings.agentName)
 }
 // DREAMWALKER_AI (config.ts) picks the provider. Azure has no resume handle, so no sessionStore.
@@ -730,7 +738,9 @@ async function summariseInBackground(sessions: SavedSession[]): Promise<string |
   if (!transcript || summarising.has(basis)) return null
   summarising.add(basis)
   try {
-    const note = await summarise(transcript, settings.userName)
+    const prior = cachedSummaries()
+    const earlier = Object.entries(prior).filter(([k]) => k !== basis).pop()?.[1] ?? '' // the last note made
+    const note = await summarise(transcript, settings.userName, earlier)
     const notes = cachedSummaries()
     notes[basis] = note
     const keep = Object.keys(notes).slice(-6) // the last few are enough
