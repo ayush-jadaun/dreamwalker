@@ -1,6 +1,6 @@
 // File tools, fenced into the user's own folders. Guide: docs/build-log/07-gatekeeper-ledger-tools.md.
 //
-// The fence: Desktop, Documents, Downloads, Pictures, Music, Videos (wherever Windows really keeps
+// The fence: Desktop, Documents, Downloads, Pictures, Music, Videos, and all of D: and E: (wherever Windows really keeps
 // them, e.g. inside OneDrive). Everything else is refused: C:\Windows, Program Files, other users,
 // our own app folder. The REAL location counts, after following links and resolving "..", so
 // "Downloads\..\..\Windows" or a shortcut that points at C:\Windows doesn't get through.
@@ -17,6 +17,7 @@ import type { Tool } from './tool'
 import { findFiles } from './fuzzy'
 
 const FOLDERS = ['desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'] as const
+const DRIVES = ['D:\\', 'E:\\']
 const MAX_READ_BYTES = 1024 * 1024
 const MAX_READ_CHARS = 20_000
 const MAX_LIST = 200
@@ -31,6 +32,11 @@ async function roots(): Promise<{ name: string; dir: string }[]> {
       return { name, dir: await fs.realpath(dir).catch(() => dir) }
     })
   )
+  // Whole extra drives the user opted into (missing drives are skipped).
+  for (const drive of DRIVES) {
+    const dir = await fs.realpath(drive).catch(() => null)
+    if (dir) realRoots.push({ name: drive[0].toLowerCase(), dir })
+  }
   return realRoots
 }
 
@@ -39,7 +45,7 @@ function isInside(child: string, parent: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
-const FENCE_MESSAGE = "outside the folders I'm allowed to touch (Desktop, Documents, Downloads, Pictures, Music, Videos)"
+const FENCE_MESSAGE = "outside the folders I'm allowed to touch (Desktop, Documents, Downloads, Pictures, Music, Videos, and all of D: and E:)"
 
 // What the AI said ("Downloads\report.pdf", "~/Desktop/x", "C:\Users\me\Documents\a.txt") → a real
 // absolute path inside the fence, or an Error saying why not.
@@ -371,7 +377,7 @@ export const deleteFile: Tool = {
 export const findFilesTool: Tool = {
   name: 'find_files',
   description:
-    "Find files by name anywhere in the user's folders (Desktop, Documents, Downloads, Pictures, Music, Videos), " +
+    "Find files by name anywhere in the user's folders (Desktop, Documents, Downloads, Pictures, Music, Videos, and all of D: and E:), " +
     'even if the name is misheard or only roughly remembered ("the DBMS assignment pdf", "my resume"). Returns the ' +
     'best matches with full paths, newest first among equals. Use it before open_file, send_to_phone or move_file ' +
     "when you don't know the exact path. Put a type in the query to narrow it (\"resume pdf\").",
