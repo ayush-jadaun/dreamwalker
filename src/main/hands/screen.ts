@@ -15,7 +15,7 @@ import { findWindow } from './system'
 import type { Tool } from './tool'
 import { NOT_WINDOWS, captureWindow, isWindows } from './windows'
 import { parseRect, windowRect } from './pcinput'
-import { shots } from './pcmap'
+import { shots, type ShotMap } from './pcmap'
 import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +29,12 @@ const attach = (jpeg: Buffer) => [{ mimeType: 'image/jpeg', data: jpeg.toString(
 // The main screen as a JPEG, `width` px wide (0 = its real size). For the phone (send_to_phone) and the
 // screen watch (agent/watch.ts); take_screenshot below also remembers the picture's geometry for clicks.
 export async function screenJpeg(width = 0, quality = JPEG_QUALITY): Promise<Buffer> {
+  return (await screenFrame(width, quality)).jpeg
+}
+
+// The same, plus how the picture maps to physical screen pixels (the phone's live view clicks with it).
+// It does NOT replace the latest screenshot's mapping (shots): that one belongs to Gemini's pc_click.
+export async function screenFrame(width = 0, quality = JPEG_QUALITY): Promise<{ jpeg: Buffer; map: ShotMap }> {
   const display = screen.getPrimaryDisplay()
   const sf = display.scaleFactor
   const real = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) }
@@ -37,7 +43,9 @@ export async function screenJpeg(width = 0, quality = JPEG_QUALITY): Promise<Buf
   const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
   const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
   if (!source || source.thumbnail.isEmpty()) throw new Error("Couldn't capture the screen.")
-  return source.thumbnail.toJPEG(quality)
+  const size = source.thumbnail.getSize()
+  const map: ShotMap = { what: 'the main screen', left: display.bounds.x * sf, top: display.bounds.y * sf, scale: size.width / real.width, width: size.width, height: size.height }
+  return { jpeg: source.thumbnail.toJPEG(quality), map }
 }
 
 async function wholeScreen() {
