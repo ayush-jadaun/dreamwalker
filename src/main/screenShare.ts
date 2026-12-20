@@ -10,24 +10,54 @@
 
 import { BrowserWindow, screen } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { screenFrame } from './hands/screen'
-import { clickAt, tapKey, typeText } from './hands/pcinput'
+import { regionFrame, resolveWindowTitle, screenFrame } from './hands/screen'
+import { bringToFront, clickAt, parseRect, tapKey, typeText, windowRect } from './hands/pcinput'
 import { fractionToPhysical, type ShotMap } from './hands/pcmap'
 import type { Ledger } from './ledger/ledger'
-import type { LiveScreenHooks, ScreenInput } from './liveScreen'
+import type { LiveScreenHooks, ScreenInput, ScreenKey } from './liveScreen'
+
+type Rect = { left: number; top: number; width: number; height: number }
+const PTY_KEYS: Record<ScreenKey, string> = { enter: '\r', backspace: '\x7f', escape: '\x1b', tab: '\t' }
 
 export function screenShareHooks(o: {
   approve: () => Promise<boolean>
   ledger: () => Ledger | null
   onStop: () => void // the badge's Stop
+  /** Orbi's Terminal window: where it is, and typing into its shell (our own windows refuse pcinput). */
+  terminal?: { rect(): Rect; type(data: string): boolean }
 }): LiveScreenHooks {
   let map: ShotMap | null = null // the latest frame's mapping
+  // What the phone follows: the whole screen, one app's window (by its title), or the Terminal window.
+  let follow: { kind: 'screen' } | { kind: 'window'; title: string } | { kind: 'terminal' } = { kind: 'screen' }
   return {
     approve: o.approve,
     async capture() {
-      const f = await screenFrame(1000, 50)
+      let f: { jpeg: Buffer; map: ShotMap }
+      if (follow.kind === 'screen') f = await screenFrame(1000, 50)
+      else {
+        const rect: Rect | null = follow.kind === 'terminal' ? (o.terminal?.rect() ?? null) : parseRect((await windowRect(follow.title)).rect)
+        // Closed or minimised: show the whole screen rather than a stale picture.
+        f = rect ? await regionFrame(rect, 1000, 50).catch(() => screenFrame(1000, 50)) : await screenFrame(1000, 50)
+      }
       map = f.map
       return f.jpeg
+    },
+    async target(window) {
+      if (!window || /^(screen|whole screen|desktop|everything)$/i.test(window)) {
+        follow = { kind: 'screen' }
+        return 'Live: the whole screen'
+      }
+      if (/^(terminal|orbi terminal|dreamwalker terminal)$/i.test(window)) {
+        if (!o.terminal) throw new Error('The Terminal window is not available.')
+        o.terminal.rect() // shows it
+        follow = { kind: 'terminal' }
+        return 'Live: Terminal (typing goes into the shell)'
+      }
+      const title = await resolveWindowTitle(window)
+      if (typeof title !== 'string') throw new Error(title.error)
+      await bringToFront(title).catch(() => undefined) // in front, so nothing covers it
+      follow = { kind: 'window', title }
+      return `Live: ${title}`
     },
     async input(i) {
       const ledger = o.ledger()
@@ -50,6 +80,10 @@ export function screenShareHooks(o: {
       const p = fractionToPhysical(map, i.x, i.y)
       const { clicked } = await clickAt(p.x, p.y, i.right, 1)
       return clicked ? { ok: true, at: p } : { ok: false, error: "that point is on Dreamwalker's own window" }
+    }
+    if (follow.kind === 'terminal' && o.terminal) {
+      const ok = o.terminal.type(i.op === 'type' ? i.text : PTY_KEYS[i.key])
+      return ok ? { ok: true, into: 'terminal' } : { ok: false, error: 'No shell is running in the Terminal window' }
     }
     const done = i.op === 'type' ? (await typeText(i.text, false)).typed : i.key === 'enter' ? (await typeText('', true)).typed : (await tapKey(i.key)).pressed
     return done ? { ok: true } : { ok: false, error: 'Dreamwalker itself is in front, so nothing was typed' }

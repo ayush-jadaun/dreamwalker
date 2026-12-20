@@ -147,6 +147,24 @@ export class Terminals {
     return img.toJPEG(85)
   }
 
+  /** The Terminal window on screen, in physical pixels (for the phone's live view), shown and in front. */
+  viewRect(): { left: number; top: number; width: number; height: number } {
+    const win = this.window()
+    if (win.isMinimized()) win.restore()
+    if (!win.isVisible()) win.showInactive()
+    const r = screen.dipToScreenRect(win, win.getBounds())
+    return { left: r.x, top: r.y, width: r.width, height: r.height }
+  }
+
+  /** Keys from the phone's live view, into the newest running shell. */
+  typeIntoShell(data: string): boolean {
+    // ponytail: the newest shell, not the tab shown; track the window's selection if people mix tabs
+    const s = [...this.sessions.values()].filter((x) => x.kind === 'shell' && x.alive).pop()
+    if (!s?.pty) return false
+    s.pty.write(data)
+    return true
+  }
+
   dispose(): void {
     for (const s of this.sessions.values()) s.pty?.kill()
   }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
 import { startPhoneBridge, type PhoneBridge } from './phoneBridge.ts'
-import { parseScreenInput, type ScreenInput } from './liveScreen.ts'
+import { liveScreen, parseScreenInput, type ScreenInput } from './liveScreen.ts'
 
 process.env.PORT = '0'
 const relayMod = await import('../../relay/server.ts')
@@ -38,6 +38,37 @@ describe('parseScreenInput', () => {
     for (const bad of [{ op: 'click', x: 1.2, y: 0 }, { op: 'click', x: '0.5', y: 0.5 }, { op: 'type', text: '' }, { op: 'key', key: 'alt+f4' }, { op: 'run', cmd: 'x' }]) {
       assert.equal(parseScreenInput(bad), null, JSON.stringify(bad))
     }
+  })
+})
+
+describe('following one app', () => {
+  it('switches only while on, and tells the phone what it shows (or why not)', async () => {
+    const asked: string[] = []
+    const told: Array<[string, string | undefined]> = []
+    const ls = liveScreen(
+      {
+        approve: async () => true,
+        capture: async () => Buffer.from('f'),
+        input: () => {},
+        target: async (w) => {
+          asked.push(w)
+          if (w === 'nope') throw new Error('No window matches "nope".')
+          return `Live: ${w}`
+        },
+        fps: 50
+      },
+      async () => {},
+      (st, msg) => told.push([st, msg])
+    )
+    await ls.message({ op: 'target', window: 'chrome' }) // before the yes: dropped
+    assert.deepEqual(asked, [])
+    await ls.message({ op: 'start' })
+    await ls.message({ op: 'target', window: '  Chrome  ' })
+    await ls.message({ op: 'target', window: 'nope' })
+    await ls.message({ op: 'target', window: 42 }) // wrong shape: dropped
+    ls.stop('done')
+    assert.deepEqual(asked, ['Chrome', 'nope'])
+    assert.deepEqual(told.filter(([, m]) => m?.startsWith('Live') || m?.startsWith('✕')), [['on', 'Live: Chrome'], ['on', '✕ No window matches "nope".']])
   })
 })
 

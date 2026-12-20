@@ -21,6 +21,8 @@ export interface LiveScreenHooks {
   approve(): Promise<boolean>
   capture(): Promise<Buffer>
   input(i: ScreenInput): Promise<void> | void
+  /** Follow one app (a window title / program name, "terminal" = Orbi's Terminal) or "" = the whole screen. Returns what the phone is told. */
+  target?(window: string): Promise<string>
   onChange?(viewing: boolean): void
   fps?: number // default 3
   idleMs?: number // no heartbeat for this long = stop; default 10 s
@@ -29,7 +31,7 @@ export interface LiveScreenHooks {
 export type ScreenState = 'asking' | 'on' | 'off'
 
 export interface LiveScreen {
-  /** A message from the phone: {op: start | beat | stop | click | type | key, ...}. */
+  /** A message from the phone: {op: start | beat | stop | target | click | type | key, ...}. */
   message(body: Record<string, unknown>): Promise<void>
   /** End the session from the laptop side (the indicator's Stop, the bridge stopping). */
   stop(why: string): void
@@ -116,6 +118,16 @@ export function liveScreen(
           return
       }
       if (state !== 'on') return // input before the yes, or after the end: dropped
+      if (b.op === 'target') {
+        if (typeof b.window !== 'string' || !hooks.target) return
+        let msg: string
+        try {
+          msg = await hooks.target(b.window.trim().slice(0, 100))
+        } catch (err) {
+          msg = `✕ ${err instanceof Error ? err.message : String(err)}`
+        }
+        return notify('on', msg)
+      }
       const i = parseScreenInput(b)
       if (i) await hooks.input(i)
     },

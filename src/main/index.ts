@@ -1050,7 +1050,8 @@ function setRemote(on: boolean): void {
           return reply === 'yes'
         },
         ledger: () => ledger,
-        onStop: () => remote?.stopScreen('Live view stopped on the laptop.')
+        onStop: () => remote?.stopScreen('Live view stopped on the laptop.'),
+        terminal: { rect: () => terminals.viewRect(), type: (data) => terminals.typeIntoShell(data) }
       }),
       onStatus: (status) => {
         if (remote !== bridge) return // a stopped bridge saying goodbye (always async, so `bridge` is set)

@@ -49,6 +49,26 @@ export async function screenFrame(width = 0, quality = JPEG_QUALITY): Promise<{ 
   return { jpeg: source.thumbnail.toJPEG(quality), map }
 }
 
+/** Part of the main screen (physical pixels, e.g. one window), about `width` px wide, with its click mapping. */
+export async function regionFrame(rect: { left: number; top: number; width: number; height: number }, width = 1000, quality = JPEG_QUALITY): Promise<{ jpeg: Buffer; map: ShotMap }> {
+  const display = screen.getPrimaryDisplay()
+  const sf = display.scaleFactor
+  const real = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) }
+  const dl = display.bounds.x * sf, dt = display.bounds.y * sf
+  const l = Math.max(rect.left, dl), t = Math.max(rect.top, dt)
+  const r = Math.min(rect.left + rect.width, dl + real.width), b = Math.min(rect.top + rect.height, dt + real.height)
+  if (r - l < 20 || b - t < 20) throw new Error('That window is not on the main screen.')
+  const k = Math.min(1, width / (r - l)) // capture just big enough for the crop to be ~width px
+  const thumbnailSize = { width: Math.round(real.width * k), height: Math.round(real.height * k) }
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
+  const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+  if (!source || source.thumbnail.isEmpty()) throw new Error("Couldn't capture the screen.")
+  const scale = source.thumbnail.getSize().width / real.width
+  const crop = source.thumbnail.crop({ x: Math.round((l - dl) * scale), y: Math.round((t - dt) * scale), width: Math.round((r - l) * scale), height: Math.round((b - t) * scale) })
+  const size = crop.getSize()
+  return { jpeg: crop.toJPEG(quality), map: { what: 'one window', left: l, top: t, scale, width: size.width, height: size.height } }
+}
+
 async function wholeScreen() {
   const display = screen.getPrimaryDisplay()
   const { width, height } = display.size

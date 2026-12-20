@@ -50,6 +50,7 @@ input{flex:1;min-width:0;font:inherit;background:#161a20;border:1px solid #2a313
 #scr .sbar{display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--line)}#scrst{flex:1;font-size:13px;color:var(--dim)}
 #sview{flex:1;overflow:auto;display:flex;align-items:center}
 #simg{display:block;width:100%;height:auto;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.sfollow{display:flex;gap:6px;padding:8px 16px 0}.sfollow input{flex:1;min-width:0}.sfollow button{padding:8px 10px}
 .skeys{display:flex;gap:8px;padding:0 16px calc(10px + env(safe-area-inset-bottom))}.skeys button{flex:1;padding:9px 6px}
 </style></head><body>
 <header><span id="dot" class="dot" title="connection"></span><b>Orbi Remote</b><span id="lap"></span><button class="icon" id="scrb" title="see and control the laptop screen" hidden>🖥</button><button class="icon" id="snd" title="voice on/off">🔊</button></header>
@@ -65,6 +66,7 @@ input{flex:1;min-width:0;font:inherit;background:#161a20;border:1px solid #2a313
 <form id="f" hidden><button type="button" class="icon" id="att" title="send a file to the laptop">📎</button><input id="cmd" placeholder="Tell Orbi…" autocomplete="off" enterkeyhint="send"><button type="button" class="grey" id="mic" title="speak">🎤</button><button>Send</button></form>
 <input type="file" id="pick" hidden>
 <div id="scr" hidden><div class="sbar"><span id="scrst"></span><button class="red" id="scrx" type="button">Stop</button></div>
+<form id="swf" class="sfollow"><input id="swx" placeholder="Follow an app (Chrome, VS Code…)" autocomplete="off" autocapitalize="off" enterkeyhint="go"><button>Show</button><button type="button" class="grey" data-w="terminal">Terminal</button><button type="button" class="grey" data-w="">Screen</button></form>
 <div id="sview"><img id="simg" alt="the laptop's screen"></div>
 <form id="sf"><input id="stx" placeholder="Type on the laptop…" autocomplete="off" autocapitalize="off" enterkeyhint="send"><button>Type</button></form>
 <div class="skeys"><button type="button" class="grey" data-k="enter">Enter</button><button type="button" class="grey" data-k="backspace">⌫</button><button type="button" class="grey" data-k="escape">Esc</button><button type="button" class="grey" data-k="tab">Tab</button></div></div>
@@ -212,7 +214,7 @@ function pollFrame(g){if(!scr.on||g!==scr.gen)return
   fetch(q("/frame?after="+scr.after)).then(function(r){if(r.status!==200)return;scr.after=Number(r.headers.get("x-frame"))||scr.after
     return r.blob().then(function(b){if(!scr.on||g!==scr.gen)return;var u=URL.createObjectURL(b);im.src=u;if(scr.url)URL.revokeObjectURL(scr.url);scr.url=u})})
   .catch(function(){}).then(function(){setTimeout(function(){pollFrame(g)},200)})}
-function scrState(m){if(m.state==="on"){if(scr.on){$("scr").hidden=false;$("scrst").textContent="Live: tap = click, hold = right click"}return}
+function scrState(m){if(m.state==="on"){if(scr.on){$("scr").hidden=false;$("scrst").textContent=m.msg||"Live: tap = click, hold = right click"}return}
   if(m.state==="asking")return
   if(scr.on){scrClose(false);if(m.msg)row("ev",esc(m.msg))}}
 function tap(pt,right){var r=im.getBoundingClientRect();if(!r.width||!im.src)return;var x=(pt.x-r.left)/r.width,y=(pt.y-r.top)/r.height
@@ -223,6 +225,9 @@ im.onpointermove=function(e){if(scr.down&&Math.abs(e.clientX-scr.down.x)+Math.ab
 im.onpointerup=function(){clearTimeout(scr.hold);if(scr.down&&!scr.long)tap(scr.down,false);scr.down=null}
 im.onpointercancel=function(){clearTimeout(scr.hold);scr.down=null}
 $("scrb").onclick=scrOpen;$("scrx").onclick=function(){scrClose(true)}
+function follow(w){$("scrst").textContent="Switching…";scrPost({op:"target",window:w})}
+$("swf").onsubmit=function(e){e.preventDefault();follow($("swx").value.trim());$("swx").blur()}
+Array.prototype.forEach.call(document.querySelectorAll(".sfollow button[data-w]"),function(b){b.onclick=function(){$("swx").value="";follow(b.dataset.w)}})
 $("sf").onsubmit=function(e){e.preventDefault();var t=$("stx").value;if(!t)return;$("stx").value="";scrPost({op:"type",text:t})}
 Array.prototype.forEach.call(document.querySelectorAll(".skeys button"),function(b){b.onclick=function(){scrPost({op:"key",key:b.dataset.k})}})
 document.addEventListener("visibilitychange",function(){if(document.hidden)scrClose(true)}) // away from the app = stop watching
