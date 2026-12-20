@@ -5,7 +5,7 @@ import type { LinkEvents, ReconnectInfo, ToolCallRequest } from './link.ts'
 // The link reads its endpoint/key at import: give it something (no network is ever used here).
 process.env.AZURE_OPENAI_ENDPOINT ||= 'https://test.openai.azure.com'
 process.env.AZURE_OPENAI_API_KEY ||= 'test-key'
-const { AzureLink, callsOf, realtimeTools, realtimeUrl } = await import('./azure.ts')
+const { AzureLink, callsOf, realtimeTools, realtimeUrl, planTrim, trackedOf, restoreNote } = await import('./azure.ts')
 type Sock = import('./azure.ts').RealtimeSocket
 
 // A fake server socket: records what the link sends, and lets the test play the server.
@@ -42,7 +42,7 @@ const TOOLS = [
   { name: 'start_research', description: 'Research', parametersJsonSchema: { type: 'object', properties: { topic: { type: 'string' } } }, behavior: 'NON_BLOCKING' }
 ] as any[]
 
-function setup(partial = () => '') {
+function setup(partial = () => '', summarise = async (_prev: string, _lines: string[]) => '') {
   const sockets: FakeSocket[] = []
   const log = { calls: [] as ToolCallRequest[][], interrupted: 0, gen: 0, turn: 0, reconnected: [] as ReconnectInfo[], said: '', heard: [] as string[], audio: 0 }
   const events: LinkEvents = {
@@ -62,7 +62,7 @@ function setup(partial = () => '') {
     const s = new FakeSocket()
     sockets.push(s)
     return s
-  })
+  }, summarise)
   void link.connect()
   return { link, sockets, log, sock: () => sockets[sockets.length - 1] }
 }
@@ -247,5 +247,124 @@ describe('Azure link: reconnect (B6) without server-side resumption', () => {
     mock.timers.tick(600)
     sock().ready()
     assert.deepEqual(sock().types(), ['session.update'])
+  })
+})
+
+describe('Azure link: context trimming', () => {
+  const t = (id: string, kind: any, tokens: number, callId?: string) => ({ id, kind, tokens, ...(callId ? { callId } : {}) })
+
+  it('estimates item sizes from what the server reports', () => {
+    assert.deepEqual(trackedOf({ id: 'a', type: 'function_call_output', call_id: 'c', output: 'x'.repeat(400) }), { id: 'a', kind: 'output', callId: 'c', tokens: 100 })
+    assert.equal(trackedOf({ id: 'i', type: 'message', content: [{ type: 'input_text', text: 'look' }, { type: 'input_image' }] })?.kind, 'image')
+    assert.equal(trackedOf({ id: 'u', type: 'message', content: [{ type: 'input_audio', transcript: null }] })?.tokens, 150)
+    assert.equal(trackedOf({ id: 'm', type: 'message', content: [{ type: 'output_audio', transcript: 'x'.repeat(100) }] })?.tokens, 140)
+    assert.equal(trackedOf({ type: 'message' }), null, 'no id, nothing to delete later')
+  })
+
+  it('always drops screenshots older than the newest; nothing else under the budget', () => {
+    const items = [t('i1', 'image', 1000), t('a', 'audio', 100), t('i2', 'image', 1000), t('b', 'text', 10)]
+    assert.deepEqual(planTrim(items, 5000, 2500, 2), ['i1'])
+  })
+
+  it('over the budget: bulky outputs first, then oldest, down to the target; pairs together; recent and pending kept', () => {
+    const items = [
+      t('a1', 'audio', 300),
+      t('c1', 'call', 10, 'x'),
+      t('big', 'output', 2000, 'x'),
+      t('a2', 'audio', 300),
+      t('a3', 'audio', 300),
+      t('p', 'call', 10, 'pending'), // no output yet: never deleted
+      t('a4', 'audio', 300),
+      t('r1', 'audio', 300), // the newest two: never deleted
+      t('r2', 'audio', 300)
+    ]
+    // total 3820 > 3000 → trim to 1000: the bulky pair (2010), then a1, a2, a3 (left 910)
+    assert.deepEqual(planTrim(items, 3000, 1000, 2), ['a1', 'c1', 'big', 'a2', 'a3'])
+    // a call whose output is among the newest items stays with it
+    const split = [t('a', 'audio', 900), t('c', 'call', 10, 'y'), t('o', 'output', 10, 'y')]
+    assert.deepEqual(planTrim(split, 500, 0, 1), ['a'])
+  })
+
+  it('tracks server items and deletes an old screenshot once a response completes; a failed delete changes nothing', () => {
+    const { link, sock } = setup()
+    sock().ready()
+    const image = (id: string) => ({ type: 'conversation.item.added', item: { id, type: 'message', role: 'user', content: [{ type: 'input_image' }] } })
+    sock().server(image('img1'))
+    sock().server(image('img2'))
+    sock().server({ type: 'response.created' })
+    sock().server(done())
+    const deletes = sock().sent.filter((e) => e.type === 'conversation.item.delete')
+    assert.deepEqual(deletes.map((e) => e.item_id), ['img1'])
+    link.nudge('(note)') // a reply is requested...
+    sock().server({ type: 'error', error: { code: 'item_delete_invalid_item_id', message: 'gone' } })
+    link.nudge('(another)') // ...and the delete error did not reset that: no second response.create
+    assert.equal(sock().types().filter((x) => x === 'response.create').length, 1)
+  })
+
+  it('uses a short session truncation backstop (retention ratio)', () => {
+    const { sock } = setup()
+    sock().ready()
+    assert.deepEqual(sock().sent[0].session.truncation, { type: 'retention_ratio', retention_ratio: 0.5 })
+  })
+})
+
+describe('Azure link: rollover summary', () => {
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+  afterEach(() => mock.timers.reset())
+
+  it('the note keeps the safety wording; with a summary it gives the summary plus the latest lines', () => {
+    const lines = Array.from({ length: 10 }, (_, i) => `User: line ${i}`)
+    const plain = restoreNote(lines, '', 10)
+    assert.match(plain, /never call them again/)
+    assert.match(plain, /line 0/)
+    const summed = restoreNote(lines, 'They asked about the volume.', 2)
+    assert.match(summed, /never call them again/)
+    assert.match(summed, /Summary of the earlier conversation:\nThey asked about the volume\./)
+    assert.doesNotMatch(summed, /line 3\b/, 'covered by the summary')
+    assert.match(summed, /line 4\n[\s\S]*line 9$/, 'the last six lines verbatim')
+    // the summary lags: every line it doesn't cover is still there
+    assert.match(restoreNote(lines, 'S', 8), /line 2/)
+    assert.equal(restoreNote([], '', 0), '')
+  })
+
+  it('keeps a running summary in the background and gives it to the new session after a drop', async () => {
+    const asked: string[][] = []
+    const { link, sock } = setup(undefined, async (prev, lines) => {
+      asked.push(lines)
+      return `${prev} SUMMARY(${lines.length})`.trim()
+    })
+    sock().ready()
+    for (let i = 0; i < 4; i++) {
+      link.sayText(`question ${i} ${'x'.repeat(300)}`)
+      sock().server({ type: 'response.created' })
+      sock().server(done())
+    }
+    await new Promise((r) => setImmediate(r))
+    assert.equal(asked.length, 1, 'asked once, at a quiet moment, once enough was said')
+    sock().close()
+    mock.timers.tick(600)
+    sock().ready()
+    const note: string = sock().sent[0].session.instructions
+    assert.match(note, /Summary of the earlier conversation:\nSUMMARY\(4\)/)
+    assert.match(note, /question 3/)
+  })
+
+  it('a failed summary leaves the raw record in place', async () => {
+    const { link, sock } = setup(undefined, async () => {
+      throw new Error('Azure 500')
+    })
+    sock().ready()
+    for (let i = 0; i < 5; i++) {
+      link.sayText(`question ${i} ${'x'.repeat(300)}`)
+      sock().server({ type: 'response.created' })
+      sock().server(done())
+    }
+    await new Promise((r) => setImmediate(r))
+    sock().close()
+    mock.timers.tick(600)
+    sock().ready()
+    const note: string = sock().sent[0].session.instructions
+    assert.doesNotMatch(note, /Summary of/)
+    assert.match(note, /User \(typed\): question 4/)
   })
 })
