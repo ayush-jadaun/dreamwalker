@@ -1279,7 +1279,9 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
   const report = (status: ToolActivity['status'], result?: ToolResult): void =>
     emitToolActivity({ callId: call.id, name: call.name, args: call.args, status, result, at: Date.now() })
   const answer = (result: ToolResult, attachments?: ToolOutcome['attachments'], denied = false): ToolCallResult => {
-    console.log(`[tools] ${call.name}(${JSON.stringify(call.args)}) → ${JSON.stringify(result)}${attachments?.length ? ` + ${attachments.length} attachment(s)` : ''}`)
+    // ponytail: masks any 32+ char token-like run (also long ids); a short password still gets logged.
+    const mask = (s: string): string => s.replace(/[A-Za-z0-9_\-]{32,}/g, '‹redacted›')
+    console.log(`[tools] ${call.name}(${mask(JSON.stringify(call.args))}) → ${mask(JSON.stringify(result))}${attachments?.length ? ` + ${attachments.length} attachment(s)` : ''}`)
     // The user just heard which tasks are done: don't announce them again later.
     if (call.name === 'list_tasks' && result.ok && Array.isArray(result.tasks)) {
       const told = new Set((result.tasks as { id: number; status: string }[]).filter((t) => t.status !== 'running').map((t) => t.id))
