@@ -93,3 +93,8 @@ Anthropic's Claude Dispatch and Claude Code Remote Control, built into our own a
   phone) · nothing high-risk without a phone confirmation that can't be faked (signed with the device key)
   · exactly-once + reconnect matter even more on mobile networks (A1/B6) · Ledger source `remote`, undoable.
 - *Order:* after M4 (the phone is already paired by then) and M5/M6. Cut if PS requirements aren't done.
+- *Status (2026-12):* ✅ relay + PWA (chat, files both ways, confirmations, stop) · ✅ caution mode for every phone
+  request · ✅ Ledger source `remote` · ✅ signed phone approvals (ECDSA P-256 device key, trust on first use, per-question
+  nonce) · ✅ reset pairing code (cuts off old phones, forgets keys) · ✅ remote on/off switch · ✅ keep awake while on.
+  Still open: registering a new phone key is open to anyone holding the code (a
+  "pair only while the QR is shown" window would close that).

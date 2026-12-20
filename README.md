@@ -42,11 +42,26 @@ a file to put it in the laptop's Downloads. Names may be rough: apps, windows an
   `node relay/deploy.mjs` ships a new relay; `relay/vm-startup.sh` sets the VM up.
 - **Pairing code:** made once, kept in the app's user-data folder (`remote.json`), never logged. The relay keeps no
   accounts: a laptop and its phones meet in a room named by the code's SHA-256, everything in memory.
-- **Same rules as the voice:** a phone command is a normal request (Gatekeeper, Ledger, undo). Risky actions ask
-  on the phone and on the laptop at once; the first answer wins and closes the other. No answer in 60 s = no.
+- **Same rules as the voice, plus caution mode:** a phone command is a normal request (Gatekeeper, Ledger, undo),
+  but it always runs in caution mode: every change asks first, even tools set to "always allow". Questions go to
+  the phone and the laptop at once; the first answer wins and closes the other. No answer in 60 s = no. The Ledger
+  records these actions with source `remote`.
+- **Signed approvals:** when it pairs, the phone makes its own key (ECDSA P-256 in the browser's WebCrypto; the
+  private half can't be read out) and registers the public half with the laptop, saved in `remote.json` (trust on
+  first use). Each answer is signed together with a one-time number the laptop sent with the question; unsigned or
+  badly signed answers don't count (logged, and the question stays open). A browser without WebCrypto/IndexedDB
+  can still send commands, but its answers are ignored: answer on the laptop. The Phone page shows how many phones
+  are paired.
+- **Reset pairing code** (Phone page): a new code, all phone keys forgotten. Phones on the old code are told to scan
+  again (a phone that was away when it happened gets it within 30 minutes, or just sees "laptop offline").
+- **On/off switch** (Phone page, default on): off = no relay connection and no local server.
 - **Without the relay:** `DW_RELAY=off`; the app still serves the same page on `http://localhost:8787` for your
   own tunnel (`cloudflared tunnel --url http://localhost:8787`). `DW_PORT=0` turns that off too.
-- **Laptop must be awake:** keep it plugged in with sleep off; a sleeping laptop shows "laptop offline".
+- **Laptop must be awake:** "Keep awake while the phone remote is on" (Phone page, default on) stops Windows from
+  sleeping when idle, while the remote is on and the relay is set. It can't stop sleep from closing the lid, the
+  power button, or a battery-saver / company policy; a sleeping laptop shows "laptop offline". Plugged in is best.
+- **After changing the page:** the relay serves its own copy of the phone page, so ship it (`node relay/deploy.mjs`)
+  for signed approvals to work through the relay.
 
 ## Run it (Windows)
 
