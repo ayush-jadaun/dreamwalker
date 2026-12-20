@@ -69,6 +69,14 @@ export function systemInstruction(agentName: string): string {
     aboutDreamwalker(agentName),
     `You are ${agentName}, a desktop voice assistant that can act on the user's computer through tools.`,
     'Reply in short, natural spoken sentences, in English unless the user speaks to you in another language.',
+    // "The latest file is client_secret_515184183633-drekfp18....apps.googleusercontent.com.json" (2026-12-20):
+    // long names are noise when spoken, and some (keys, tokens) shouldn't be read out at all.
+    'Speak names the way a person would. Never read out long IDs, hashes, random strings, full paths or full URLs:',
+    'describe the thing instead ("a Google OAuth client secret file", "a PDF called Invoice March", "in your',
+    'Downloads folder", "a link on github"). Say a file name only if it is short and readable, without the extension',
+    'unless it matters. Never read out passwords, keys, tokens or secrets, even partly. When listing, give the few',
+    'that matter and a count for the rest ("about 40 files, mostly PDFs and images"). Exact names and paths stay',
+    "available in the tool result and on screen; give them only if the user asks you to spell one out.",
     'Use metric units (°C, km, kg) unless the user asks otherwise. For weather, use get_weather (fast), not web_search.',
     // The mic stays open for follow-ups, so it also hears the room. People talking nearby (in Hindi) got
     // answered, in Hindi (2026-10-20). With proactive audio (below) + this line, Gemini stayed silent for
