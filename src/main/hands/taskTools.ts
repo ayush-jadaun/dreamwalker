@@ -72,7 +72,7 @@ export function taskTools(tasks: () => TaskManager): Tool[] {
       const task = tasks().cancel(Number(args.taskId))
       if (!task) return { ok: false, error: `There is no task #${String(args.taskId)}.` }
       // VERIFY (A3): confirm it really stopped.
-      for (let i = 0; i < 20 && tasks().get(task.id)?.endedAt === undefined; i++) await new Promise((r) => setTimeout(r, 100))
+      for (let i = 0; i < 60 && tasks().get(task.id)?.endedAt === undefined; i++) await new Promise((r) => setTimeout(r, 100))
       const after = tasks().get(task.id)
       return after?.status === 'cancelled' && after.endedAt !== undefined
         ? { ok: true, cancelled: `#${task.id} ${task.title}`, verified: true }

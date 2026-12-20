@@ -529,7 +529,7 @@ function announceFinishedTasks(): void {
   }
   const done = finishedTasks.splice(0)
   const lines = done.map(
-    (t) => `#${t.id} "${t.title}" ${t.status} after ${t.seconds} s${t.lastLine ? `, last output: "${t.lastLine.slice(0, 160)}"` : ''}`
+    (t) => `#${t.id} "${t.title}" ${t.status} after ${t.seconds} s${t.lastLine ? `, last output: "${t.lastLine.slice(0, t.lastLine.startsWith('Claude: ') ? 1500 : 160)}"` : ''}`
   )
   brain.textInput() // a turn started by Dreamwalker itself
   current.source = 'system'

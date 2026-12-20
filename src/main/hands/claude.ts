@@ -8,7 +8,7 @@
 // Claude" cancels it) and the session is kept per project, so the next message continues the same chat,
 // even after a restart.
 
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, resolve } from 'node:path'
 import type { CanUseTool, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
@@ -96,23 +96,68 @@ export function knownProjects(file = resolve(homedir(), '.claude.json')): string
   }
 }
 
-/** "dreamwalker", "flabs backend" or a full path → an existing folder. Throws with the closest names if unsure. */
-export function findProject(query: string, known: string[] = knownProjects()): string {
-  const q = query.trim()
+// Where to look for a project folder that Claude Code hasn't been used in yet: the drives and the usual places.
+export function searchRoots(): string[] {
+  const home = homedir()
+  return [home, resolve(home, 'Desktop'), resolve(home, 'Documents'), resolve(home, 'Downloads'), 'C:\\Projects', 'D:\\', 'E:\\'].filter((p) => existsSync(p))
+}
+
+const SKIP = /^(node_modules|\.|\$|AppData|Windows|Program Files|ProgramData|System Volume Information)/i
+
+/** Folders up to `depth` levels below each root (no hidden, system or dependency folders). */
+export function foldersUnder(roots: string[], depth = 2): string[] {
+  const out: string[] = []
+  const walk = (dir: string, left: number): void => {
+    let names: string[] = []
+    try {
+      names = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !SKIP.test(d.name)).map((d) => d.name)
+    } catch {
+      return
+    }
+    for (const n of names) {
+      const p = resolve(dir, n)
+      out.push(p)
+      if (left > 1 && out.length < 5000) walk(p, left - 1)
+    }
+  }
+  for (const r of roots) walk(r, depth)
+  return out
+}
+
+/** "dreamwalker", "fit track", "hackathons dreamwalker", "e/hackathons/dreamwalker" or a full path → an existing
+ *  folder. Folders used with Claude Code before win; then the drives and usual places are searched. Throws with
+ *  the closest names if unsure. Spoken names arrive garbled ("haathon", "fit track"), so matching is fuzzy. */
+export function findProject(query: string, known: string[] = knownProjects(), extra: () => string[] = () => foldersUnder(searchRoots())): string {
+  let q = query.trim().replace(/^["']|["']$/g, '')
   if (!q) throw new Error('Which project? Give its folder name or full path.')
+  q = q.replace(/^([a-z])[:]?[\\/]/i, (_m, d: string) => `${d.toUpperCase()}:/`) // "e/hackathons" → "E:/hackathons"
   if (isAbsolute(q)) {
     if (existsSync(q) && statSync(q).isDirectory()) return resolve(q)
     throw new Error(`There is no folder ${q}.`)
   }
-  const live = known.filter((p) => existsSync(p))
-  const ranked = live
-    .map((p) => ({ p, score: matchScore(basename(p), q) }))
-    .filter((x) => x.score >= 75)
-    .sort((a, b) => b.score - a.score)
-  if (ranked.length === 0) throw new Error(`No Claude Code project matches "${q}". Give the full folder path instead.`)
-  if (ranked.length === 1 || ranked[0].score > ranked[1].score) return ranked[0].p // one clear winner
-  const tied = ranked.filter((x) => x.score === ranked[0].score).map((x) => x.p)
-  throw new Error(`"${q}" could be: ${tied.slice(0, 5).join(', ')}. Ask the user which one.`)
+  const words = q.replace(/[\\/]+/g, ' ')
+  // strict (the drive search): the folder name must be most of what was said, or "projects" matches "deleted-project".
+  const compact = words.replace(/[^\p{L}\p{N}]/gu, '').length
+  const exact = new Set([words.toLowerCase(), words.toLowerCase().split(/\s+/).pop() ?? '', words.toLowerCase().replace(/\s+/g, '')]) // "dreamwalker" beats "dreamwalker-azure"
+  const rank = (paths: string[], strict = false): string[] => {
+    const scored = paths
+      .filter((p) => !strict || (/\s/.test(words) ? `${basename(resolve(p, '..'))}${basename(p)}` : basename(p)).replace(/[^\p{L}\p{N}]/gu, '').length >= compact * 0.6)
+      .map((p) => {
+        const name = basename(p)
+        const withParent = `${basename(resolve(p, '..'))} ${name}`
+        return { p, score: Math.max(matchScore(name, words), matchScore(name, words.replace(/\s+/g, '')), /\s/.test(words) ? matchScore(withParent, words) : 0) + (exact.has(name.toLowerCase()) ? 1 : 0) }
+      })
+      .filter((x) => x.score >= 75)
+      .sort((a, b) => b.score - a.score)
+    if (scored.length === 0) return []
+    if (scored.length === 1 || scored[0].score > scored[1].score) return [scored[0].p] // one clear winner
+    return scored.filter((x) => x.score === scored[0].score).map((x) => x.p)
+  }
+  let found = rank(known.filter((p) => existsSync(p)))
+  if (found.length === 0) found = rank(extra(), true)
+  if (found.length === 1) return found[0]
+  if (found.length === 0) throw new Error(`No Claude Code project or folder matches "${q}". Give the full folder path instead.`)
+  throw new Error(`"${q}" could be: ${found.slice(0, 5).join(', ')}. Ask the user which one.`)
 }
 
 /** Claude's permission request in plain words, for the confirmation dialog. */
@@ -245,7 +290,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
           if (!sawState) quiet = setTimeout(() => box.close(), 4000)
           if (m.subtype === 'success' && !m.is_error) {
             s.lastReply = m.result
-            j.say(`Claude: ${oneLine(m.result)}`)
+            j.say(`Claude: ${oneLine(m.result, 1500)}`)
           } else if (interrupted && !j.cancelled()) {
             interrupted = false
             write(dim('(interrupted)') + '\n') // the session goes on with the new message
@@ -272,7 +317,9 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
       'edit and run code, under the user\'s own Claude Code permission settings; anything Claude Code would ask about asks the user). While Claude is still working, a new message is queued (or with when: "now", interrupts it). The chat continues across messages ' +
       '(new_session: true starts fresh). You are told when it finishes. WITHOUT `message` it returns what Claude ' +
       'last said in that project and whether it is still working; use it to read Claude\'s full reply to the user. ' +
-      'Pass the user\'s request to Claude in their own words. To stop Claude, cancel its task.',
+      'Pass the user\'s request to Claude in their own words. To stop Claude, cancel its task. The user SEES Claude live in ' +
+      'Orbi\'s Terminal window (a Claude tab per project, it opens by itself): for "open Claude Code in X" or "show me what Claude is doing", ' +
+      'call this (without message it shows that tab). Never open a terminal and type "claude" for this: that starts a second, separate Claude.',
     parameters: {
       type: 'object',
       properties: {
@@ -303,6 +350,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
       const s = of(dir)
       const message = typeof args.message === 'string' ? args.message.trim().slice(0, 8000) : ''
       if (!message) {
+        deps.log?.(dir) // shows the project's Claude tab, so "open Claude in X" is something the user can see
         return {
           ok: true,
           project: dir,
