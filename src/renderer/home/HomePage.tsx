@@ -9,6 +9,7 @@ import { ThinkingOrb } from 'thinking-orbs'
 import type { HomeStats, SessionEvent } from '../../shared/ipc'
 import { Face } from '../face/Face'
 import type { Route } from '../nav'
+import { watchingLine } from '../pages/AutomationsPages'
 import { duration, shortClock, type DwState } from '../store'
 import { ActionText, actionWords } from '../ui/ActionText'
 import { Glyph } from '../ui/Glyph'
@@ -293,7 +294,7 @@ export function HomePage(props: HomeProps) {
       <section className="goto" aria-label="Go to">
         <div className="card-label">Go to</div>
         <div className="goto-row">
-          <Tile glyph="tile" name="Routines" line="Coming soon" onClick={() => props.onGo({ section: 'automations', sub: 'routines' })} theme={theme} />
+          <Tile glyph="tile" name="Routines" line="Teach by voice, run by name" onClick={() => props.onGo({ section: 'automations', sub: 'routines' })} theme={theme} />
           <Tile
             glyph="phone"
             name="Phone"
@@ -302,7 +303,7 @@ export function HomePage(props: HomeProps) {
             onClick={() => props.onGo({ section: 'phone', sub: null })}
             theme={theme}
           />
-          <Tile glyph="screen" name="Watcher" line="Off · coming soon" onClick={() => props.onGo({ section: 'automations', sub: 'watcher' })} theme={theme} />
+          <Tile glyph="screen" name="Watcher" line={watchingLine(s.tasks)} onClick={() => props.onGo({ section: 'automations', sub: 'watcher' })} theme={theme} />
           <Tile
             glyph="check"
             name="Permissions"

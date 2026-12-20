@@ -16,11 +16,12 @@ import { NowRail } from './home/NowRail'
 import { StatusCluster } from './home/StatusCluster'
 import { Timeline } from './home/Timeline'
 import { remember, routeFor, type Route, type Section, type Sub } from './nav'
+import { RoutinesPage, WatcherPage, watchingLine } from './pages/AutomationsPages'
 import { DiagnosticsPage } from './pages/DiagnosticsPage'
 import { LedgerPage } from './pages/LedgerPage'
 import { PermissionsPage } from './pages/PermissionsPage'
 import { PhonePage } from './pages/PhonePage'
-import { PrivacyPage, RoutinesPage, WatcherPage } from './pages/PlaceholderPages'
+import { PrivacyPage } from './pages/PlaceholderPages'
 import { SettingsPage } from './pages/SettingsPage'
 import { TasksPage } from './pages/TasksPage'
 import { CommandPalette } from './shell/CommandPalette'
@@ -244,6 +245,8 @@ export function App() {
         section={route.section}
         attention={attention}
         onSection={(section) => go(routeFor(section))}
+        watching={watchingLine(s.tasks)}
+        onWatcher={() => go({ section: 'automations', sub: 'watcher' })}
         onMute={onMute}
       />
       <SubTabs section={route.section} sub={route.sub} onSub={(sub) => go(routeFor(route.section, sub as Sub))} />
@@ -313,8 +316,8 @@ export function App() {
         <main className="page-scroll">
           {route.sub === 'ledger' && <LedgerPage entries={ledger} theme={theme} undone={undone} onUndo={onUndo} />}
           {route.sub === 'tasks' && <TasksPage tasks={s.tasks} now={s.beat?.at ?? Date.now()} onCancel={onCancelTask} />}
-          {route.sub === 'routines' && <RoutinesPage />}
-          {route.sub === 'watcher' && <WatcherPage />}
+          {route.sub === 'routines' && <RoutinesPage version={s.ledgerVersion} />}
+          {route.sub === 'watcher' && <WatcherPage tasks={s.tasks} now={s.beat?.at ?? Date.now()} onCancel={onCancelTask} />}
           {route.section === 'phone' && <PhonePage phone={s.phone} />}
           {route.sub === 'permissions' && <PermissionsPage settings={s.settings} />}
           {route.sub === 'privacy' && <PrivacyPage refusedThisWeek={stats?.refusedThisWeek ?? 0} />}

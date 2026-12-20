@@ -24,6 +24,7 @@ import {
   type ToolInfo,
   type TranscriptPiece,
   type RemoteInfo,
+  type RoutineInfo,
   type WakeStatus
 } from '../shared/ipc'
 import { Brain } from './brain/brain'
@@ -1573,6 +1574,20 @@ function registerIpc(): void {
   }
   ipcMain.handle(IPC.undoAction, (_event, id: unknown) => runUiTool('undo_last_action', { id: positiveInt(id) }))
   ipcMain.handle(IPC.cancelTask, (_event, id: unknown) => runUiTool('cancel_task', { taskId: positiveInt(id) }))
+  // Automations pages. The list is a plain read; save/delete/watch are tool calls like Undo and Cancel.
+  const text = (value: unknown): string => {
+    if (typeof value !== 'string' || value.length > 2000) throw new Error('expected text')
+    return value
+  }
+  ipcMain.handle(IPC.listRoutines, (): RoutineInfo[] => routines.all())
+  ipcMain.handle(IPC.saveRoutine, (_event, name: unknown, steps: unknown) => {
+    if (!Array.isArray(steps) || steps.length > 50) throw new Error('expected a list of steps')
+    return runUiTool('save_routine', { name: text(name), steps: steps.map(text) })
+  })
+  ipcMain.handle(IPC.deleteRoutine, (_event, name: unknown) => runUiTool('delete_routine', { name: text(name) }))
+  ipcMain.handle(IPC.watchScreen, (_event, condition: unknown, minutes: unknown) =>
+    runUiTool('watch_screen', { condition: text(condition), minutes: typeof minutes === 'number' ? minutes : undefined })
+  )
   ipcMain.handle(IPC.copySession, () => {
     const events = timeline.list()
     clipboard.writeText(sessionText(events, settings.agentName))

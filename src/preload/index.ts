@@ -67,7 +67,12 @@ const api: DreamwalkerApi = {
   wakeNow: () => ipcRenderer.send(IPC.wakeNow),
   endConversation: () => ipcRenderer.send(IPC.endConversation),
   stopReply: () => ipcRenderer.send(IPC.stopReply),
-  onStartTalking: (callback) => subscribe(IPC.startTalking, callback)
+  onStartTalking: (callback) => subscribe(IPC.startTalking, callback),
+
+  listRoutines: () => ipcRenderer.invoke(IPC.listRoutines),
+  saveRoutine: (name, steps) => ipcRenderer.invoke(IPC.saveRoutine, name, steps),
+  deleteRoutine: (name) => ipcRenderer.invoke(IPC.deleteRoutine, name),
+  watchScreen: (condition, minutes) => ipcRenderer.invoke(IPC.watchScreen, condition, minutes)
 }
 
 contextBridge.exposeInMainWorld('dreamwalker', api)
