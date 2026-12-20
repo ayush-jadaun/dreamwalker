@@ -27,7 +27,7 @@ import {
   type WakeStatus
 } from '../shared/ipc'
 import { Brain } from './brain/brain'
-import { GEMINI, REMOTE } from './config'
+import { AI, AZURE, GEMINI, REMOTE } from './config'
 import { Confirmer, type Answer, type ConfirmRequest } from './gatekeeper/confirm'
 import { ConfirmWindow } from './gatekeeper/confirmWindow'
 import { startPhoneBridge, type PhoneBridge, type RemoteStatus } from './phoneBridge'
@@ -58,18 +58,20 @@ import { claimsAction, HONESTY_NOTE } from './honesty'
 import { redactDeep } from './secrets'
 import { withTimeout } from './agent/retry'
 import { inProcessJob } from './agent/job'
-import { FunctionResponseScheduling } from '@google/genai'
 import { setAgentName } from './about'
 import { SessionLog, humanize, sessionText, earlierToday } from './session'
 import { TaskManager } from './tasks/tasks'
+import { Link } from './link/gemini'
+import { AzureLink } from './link/azure'
 import {
-  Link,
   systemInstruction,
   type HandleStore,
+  type LinkEvents,
   type ReconnectInfo,
   type ToolCallRequest,
-  type ToolCallResult
-} from './link/gemini'
+  type ToolCallResult,
+  type VoiceLink
+} from './link/link'
 import {
   DEFAULT_SETTINGS,
   isTheme,
@@ -583,95 +585,97 @@ function afterReconnect(info: ReconnectInfo): void {
   link.nudge(note)
 }
 
-const link = new Link(
-  {
-    onStatus: (status: LinkStatus, detail?: string) => {
-      linkStatus = { status, detail }
-      console.log(`[link] ${status}${detail ? `: ${detail}` : ''}`)
-      if (status === 'reconnecting') droppedAt ||= Date.now()
-      emitLinkStatus(linkStatus)
-      refreshPresence()
-    },
-    onAudio: (pcm) => {
-      if (heardUntil) {
-        health.firstAudioMs = Date.now() - heardUntil
-        heardUntil = 0
-        emitHealth()
-      }
-      brain.modelAudio(pcm)
-      modelActive()
-    },
-    onTurnComplete: () => {
-      // Honesty check (main/honesty.ts): "I've skipped the ad" with no tool call in this request. The
-      // correction is sent once the false claim has finished playing (see emitState).
-      // (Not within 3 min of background work: "the deck is ready" is then true, told by the work itself.)
-      if (current.toolCalls === 0 && Date.now() - lastBackgroundAt > 180_000 && claimsAction(replySoFar)) {
-        console.log('[honesty] it claimed an action without calling any tool: asking it to correct itself')
-        honestyPending = true
-      }
-      brain.modelTurnComplete()
-      modelActive()
-    },
-    onGenerationComplete: () => {
-      brain.modelGenerationComplete()
-      modelActive()
-    },
-    onToolCalls: (calls) => {
-      current.toolCalls += calls.length
-      stopWaiting() // our tools are running now; re-armed when their results go back
-      brain.modelToolCalls()
-      void handleToolCalls(calls)
-    },
-    onToolCallsCancelled: (ids) => console.log(`[tools] Gemini cancelled: ${ids.join(', ')}`),
-    onInterrupted: () => brain.modelInterrupted(),
-    onTranscript: (role, text) => {
-      if (role === 'user') {
-        brain.modelHeardUser()
-        confirmer.userSaid(text) // a spoken yes/no answers an open confirmation
-        requestSoFar += text
-      } else {
-        replySoFar += text
-        modelActive()
-        // The answer, as text, on the phone; not the rest of one that was stopped or talked over.
-        if (remote?.commandActive && !brain.discardingReply) remote.emit({ type: 'reply', text })
-      }
-      timeline.heard(role, text)
-      send(IPC.transcript, { role, text } satisfies TranscriptPiece)
-    },
-    partialReply: () => replySoFar,
-    onReconnected: (info) => {
-      if (droppedAt) {
-        const seconds = ((Date.now() - droppedAt) / 1000).toFixed(1)
-        droppedAt = 0
-        health.reconnects++
-        emitHealth()
-        timeline.net(
-          info.resumed
-            ? `Lost the connection for ${seconds} s and picked up where it left off.`
-            : `Lost the connection for ${seconds} s and had to start a fresh conversation.`
-        )
-      }
-      afterReconnect(info)
-    },
-    onContextLost: () => {
-      // The old session couldn't be resumed: whatever we were waiting for will never come.
-      brain.requestFailed()
-      timeline.net('The connection was reset, and the last moments of the conversation were lost.')
-      send(IPC.transcript, {
-        role: 'model',
-        text: '(Connection was reset and I lost the last moments of our conversation. Please repeat that.)'
-      } satisfies TranscriptPiece)
+const linkEvents: LinkEvents = {
+  onStatus: (status: LinkStatus, detail?: string) => {
+    linkStatus = { status, detail }
+    console.log(`[link] ${status}${detail ? `: ${detail}` : ''}`)
+    if (status === 'reconnecting') droppedAt ||= Date.now()
+    emitLinkStatus(linkStatus)
+    refreshPresence()
+  },
+  onAudio: (pcm) => {
+    if (heardUntil) {
+      health.firstAudioMs = Date.now() - heardUntil
+      heardUntil = 0
+      emitHealth()
     }
+    brain.modelAudio(pcm)
+    modelActive()
   },
-  toolDeclarations(),
-  // Asked at each NEW conversation (a resumed one keeps the instructions it started with).
-  () => {
-    const memory = settings.memory ? memoryInstruction(memoryNote) : ''
-    const extra = [memory, routinesInstruction(routines)].filter(Boolean).join('\n\n')
-    return extra ? `${systemInstruction(settings.agentName)}\n\n${extra}` : systemInstruction(settings.agentName)
+  onTurnComplete: () => {
+    // Honesty check (main/honesty.ts): "I've skipped the ad" with no tool call in this request. The
+    // correction is sent once the false claim has finished playing (see emitState).
+    // (Not within 3 min of background work: "the deck is ready" is then true, told by the work itself.)
+    if (current.toolCalls === 0 && Date.now() - lastBackgroundAt > 180_000 && claimsAction(replySoFar)) {
+      console.log('[honesty] it claimed an action without calling any tool: asking it to correct itself')
+      honestyPending = true
+    }
+    brain.modelTurnComplete()
+    modelActive()
   },
-  sessionStore()
-)
+  onGenerationComplete: () => {
+    brain.modelGenerationComplete()
+    modelActive()
+  },
+  onToolCalls: (calls) => {
+    current.toolCalls += calls.length
+    stopWaiting() // our tools are running now; re-armed when their results go back
+    brain.modelToolCalls()
+    void handleToolCalls(calls)
+  },
+  onToolCallsCancelled: (ids) => console.log(`[tools] Gemini cancelled: ${ids.join(', ')}`),
+  onInterrupted: () => brain.modelInterrupted(),
+  onTranscript: (role, text) => {
+    if (role === 'user') {
+      brain.modelHeardUser()
+      confirmer.userSaid(text) // a spoken yes/no answers an open confirmation
+      requestSoFar += text
+    } else {
+      replySoFar += text
+      modelActive()
+      // The answer, as text, on the phone; not the rest of one that was stopped or talked over.
+      if (remote?.commandActive && !brain.discardingReply) remote.emit({ type: 'reply', text })
+    }
+    timeline.heard(role, text)
+    send(IPC.transcript, { role, text } satisfies TranscriptPiece)
+  },
+  partialReply: () => replySoFar,
+  onReconnected: (info) => {
+    if (droppedAt) {
+      const seconds = ((Date.now() - droppedAt) / 1000).toFixed(1)
+      droppedAt = 0
+      health.reconnects++
+      emitHealth()
+      timeline.net(
+        info.resumed
+          ? `Lost the connection for ${seconds} s and picked up where it left off.`
+          : `Lost the connection for ${seconds} s and had to start a fresh conversation.`
+      )
+    }
+    afterReconnect(info)
+  },
+  onContextLost: () => {
+    // The old session couldn't be resumed: whatever we were waiting for will never come.
+    brain.requestFailed()
+    timeline.net('The connection was reset, and the last moments of the conversation were lost.')
+    send(IPC.transcript, {
+      role: 'model',
+      text: '(Connection was reset and I lost the last moments of our conversation. Please repeat that.)'
+    } satisfies TranscriptPiece)
+  }
+}
+// Asked at each NEW conversation (a resumed one keeps the instructions it started with).
+const linkInstructions = (): string => {
+  const memory = settings.memory ? memoryInstruction(memoryNote) : ''
+  const extra = [memory, routinesInstruction(routines)].filter(Boolean).join('\n\n')
+  return extra ? `${systemInstruction(settings.agentName)}\n\n${extra}` : systemInstruction(settings.agentName)
+}
+// DREAMWALKER_AI (config.ts) picks the provider. Azure has no resume handle, so no sessionStore.
+const link: VoiceLink =
+  AI === 'azure'
+    ? new AzureLink(linkEvents, toolDeclarations(), linkInstructions)
+    : new Link(linkEvents, toolDeclarations(), linkInstructions, sessionStore())
+console.log(`[link] AI provider: ${AI}`)
 
 // ── Memory across days (main/memory.ts, docs/build-log/10-memory.md) ─────────────────────────────
 // The note comes from the saved sessions BEFORE this one. Starting up never waits for it:
@@ -883,7 +887,9 @@ function startTimeline(): void {
   )
   if (saved.length) console.log(`[session] continuing ${sessionFile} (${saved.length} entries)`)
 }
-const health: LinkHealth = { model: GEMINI.model, region: GEMINI.location, firstAudioMs: null, reconnects: 0, duplicatesBlocked: 0 }
+const health: LinkHealth = AI === 'azure'
+  ? { model: AZURE.realtime, region: new URL(AZURE.endpoint || 'https://azure').host.split('.')[0], firstAudioMs: null, reconnects: 0, duplicatesBlocked: 0 }
+  : { model: GEMINI.model, region: GEMINI.location, firstAudioMs: null, reconnects: 0, duplicatesBlocked: 0 }
 const emitHealth = (): void => send(IPC.health, health)
 let heardUntil = 0 // when it last noticed the end of your request; the first sound after it = latency
 let droppedAt = 0 // when the connection dropped, to report how long it was gone
@@ -1181,7 +1187,7 @@ function startBackgroundCall(call: ToolCallRequest): void {
         id: call.id,
         name: call.name,
         response: { ok: true, alreadyRunning: true, taskId: already, note: 'This is already being done in the background; do not start it again. Its result comes when it is ready.' },
-        scheduling: FunctionResponseScheduling.WHEN_IDLE
+        whenIdle: true
       }
     ])
     return
@@ -1195,7 +1201,7 @@ function startBackgroundCall(call: ToolCallRequest): void {
       runningBackground.delete(call.name)
       lastBackgroundAt = Date.now()
     })
-    link.sendToolResults([{ ...result, scheduling: FunctionResponseScheduling.WHEN_IDLE }])
+    link.sendToolResults([{ ...result, whenIdle: true }])
     offerToPhone(result) // a backgrounded create_document is how a deck gets back to the phone
     const ok = result.response.ok !== false
     j.say(ok ? 'Done' : `Failed: ${String(result.response.error ?? 'unknown error').slice(0, 160)}`)
@@ -1206,7 +1212,7 @@ function startBackgroundCall(call: ToolCallRequest): void {
     quietTasks.add(task.id)
     runningBackground.set(call.name, task.id)
   } catch (err) {
-    link.sendToolResults([{ id: call.id, name: call.name, response: { ok: false, error: errorMessage(err) }, scheduling: FunctionResponseScheduling.WHEN_IDLE }])
+    link.sendToolResults([{ id: call.id, name: call.name, response: { ok: false, error: errorMessage(err) }, whenIdle: true }])
   }
 }
 // Longest a single tool may take: writing a document with retries fits; anything longer is stuck.
