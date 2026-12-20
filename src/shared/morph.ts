@@ -10,6 +10,8 @@ const MORPH: Record<string, FaceTool> = {
   list_windows: 'app',
   run_command: 'term',
   open_terminal: 'term',
+  terminal_run: 'term',
+  terminal_read: 'term',
   start_task: 'term',
   web_search: 'web',
   open_url: 'web',

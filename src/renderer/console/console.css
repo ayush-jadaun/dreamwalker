@@ -1,0 +1,27 @@
+:root {
+  --bg: #0e1013;
+  --sunk: #0c0e11;
+  --surf: #14171b;
+  --line: #1f242a;
+  --tx: #e6e8eb;
+  --tx2: #a2a9b2;
+  --tx3: #7c848e;
+  --acc: #7fd3e6;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); font: 13px 'Geist Variable', system-ui, sans-serif; overflow: hidden; }
+body { display: flex; flex-direction: column; }
+.tabs { display: flex; gap: 2px; padding: 6px 8px 0; background: var(--sunk); border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; }
+.tab { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; border-radius: 6px 6px 0 0; background: transparent; color: var(--tx3); font: inherit; cursor: pointer; white-space: nowrap; }
+.tab:hover { color: var(--tx2); background: var(--surf); }
+.tab[aria-selected='true'] { color: var(--tx); background: var(--bg); }
+.tab .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx3); }
+.tab.live .dot { background: var(--acc); }
+.tab .kind { font: 11px 'Geist Mono Variable', ui-monospace, monospace; color: var(--tx3); }
+.tab .x { border: 0; background: none; color: var(--tx3); font-size: 14px; line-height: 1; padding: 0 2px; cursor: pointer; border-radius: 3px; }
+.tab .x:hover { color: var(--tx); background: var(--line); }
+.panes { flex: 1; position: relative; min-height: 0; }
+.pane { position: absolute; inset: 0; padding: 8px 4px 4px 10px; }
+.pane[hidden] { display: none; }
+.empty { position: absolute; inset: 40px 0 0; display: grid; place-items: center; margin: 0; color: var(--tx3); }
+.empty[hidden] { display: none; }

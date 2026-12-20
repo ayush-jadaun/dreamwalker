@@ -65,6 +65,14 @@ export const IPC = {
   confirmShow: 'confirm:show', // main → confirmation window: the question
   confirmAnswer: 'confirm:answer', // confirmation window → main: yes / no (only that window is believed)
   confirmSize: 'confirm:size', // confirmation window → main: fit the window to its content
+  // the terminal window (main/terminals.ts); only that window's messages are believed
+  consoleReady: 'console:ready', // terminal window → main: listening, send me the tabs
+  consoleInput: 'console:input', // terminal window → main: keys typed into a shell tab
+  consoleResize: 'console:resize', // terminal window → main: a tab's size in characters
+  consoleClose: 'console:close', // terminal window → main: close a tab
+  consoleTabs: 'console:tabs', // main → terminal window: the list of tabs
+  consoleData: 'console:data', // main → terminal window: output for one tab
+  consoleSelect: 'console:select', // main → terminal window: switch to this tab
   micStart: 'mic:start',
   micAudio: 'mic:audio',
   micStop: 'mic:stop',
@@ -193,6 +201,23 @@ export interface ConfirmView {
   reason: string
   note?: string
   timeoutMs: number
+}
+// The terminal window (main/terminals.ts): real shells you and Orbi share, and live Claude Code logs.
+export interface ConsoleTab {
+  id: number
+  kind: 'shell' | 'claude'
+  title: string
+  cwd: string
+  alive: boolean
+}
+export interface ConsoleApi {
+  ready(): void
+  input(id: number, data: string): void
+  resize(id: number, cols: number, rows: number): void
+  close(id: number): void
+  onTabs(callback: (tabs: ConsoleTab[]) => void): () => void
+  onData(callback: (id: number, data: string) => void): () => void
+  onSelect(callback: (id: number) => void): () => void
 }
 export interface ConfirmApi {
   onShow(callback: (view: ConfirmView) => void): () => void

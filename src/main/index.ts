@@ -42,6 +42,8 @@ import { taskTools } from './hands/taskTools'
 import { phoneTools } from './hands/phone'
 import { remoteTools } from './hands/remote'
 import { claudeTools } from './hands/claude'
+import { terminalTools } from './hands/shell'
+import { Terminals, markQuitting } from './terminals'
 import { RoutineStore, routineTools, routinesInstruction } from './hands/routines'
 import { saveInDownloads } from './hands/files'
 import { researchTools } from './agent/research'
@@ -307,8 +309,11 @@ function applyWakePhrase(): void {
 
 const glow = new EdgeGlow()
 const companion = new Companion()
+// The Terminal window (terminals.ts): shells you and Orbi share, and live Claude Code logs.
+const terminals = new Terminals(() => WINDOW_COLORS[settings.theme].bg)
 const tray = new AppTray({
   showMain: () => showMain(),
+  showTerminal: () => terminals.show(true),
   // The page owns the mic, so it starts the conversation (it opens the mic first if the wake word is off).
   startTalking: () => send(IPC.startTalking, null),
   getSettings: () => settings,
@@ -457,9 +462,11 @@ registerTools(
       askQueue = turn.catch(() => undefined)
       return (await turn) === 'yes'
     },
-    sessionsFile: join(app.getPath('userData'), 'claude-sessions.json')
+    sessionsFile: join(app.getPath('userData'), 'claude-sessions.json'),
+    log: (dir) => terminals.claudeLog(dir)
   })
 )
+registerTools(terminalTools(() => terminals))
 registerTools(researchTools(() => tasks))
 // Screen watch (A6, agent/watch.ts): small pictures (1024 px) are enough to read a status.
 registerTools(watchTools(() => tasks, () => screenJpeg(1024, 60)))
@@ -1876,6 +1883,8 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {})
 app.on('before-quit', () => {
   quitting = true
+  markQuitting()
+  terminals.dispose()
   globalShortcut.unregisterAll()
   tasks.cancelAll() // never leave background processes running after Dreamwalker quits
   stopInputHost()

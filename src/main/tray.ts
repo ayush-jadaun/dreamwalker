@@ -8,6 +8,7 @@ import { trayIconPng } from './trayIcon'
 
 export interface TrayActions {
   showMain(): void
+  showTerminal(): void
   startTalking(): void
   getSettings(): Settings
   isMuted(): boolean
@@ -54,6 +55,7 @@ export class AppTray {
     const s = this.actions.getSettings()
     const template: MenuItemConstructorOptions[] = [
       { label: `Open ${s.agentName}`, click: () => this.actions.showMain() },
+      { label: 'Terminal', click: () => this.actions.showTerminal() },
       { label: 'Start talking', enabled: !this.actions.isMuted(), click: () => this.actions.startTalking() },
       { type: 'separator' },
       {

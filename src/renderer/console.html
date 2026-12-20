@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+    />
+    <title>Dreamwalker Terminal</title>
+  </head>
+  <body>
+    <!-- Tabs are built by console/console.ts with textContent only (titles are folder names). -->
+    <nav class="tabs" role="tablist"></nav>
+    <main class="panes"></main>
+    <p class="empty">No terminals yet. Ask Orbi to “open a terminal in dreamwalker”, or give Claude Code a job.</p>
+    <script type="module" src="./console/console.ts"></script>
+  </body>
+</html>

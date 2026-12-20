@@ -22,7 +22,15 @@ export interface ClaudeDeps {
   /** Ask the human (laptop dialog / phone / voice). Resolves true only on a clear yes. */
   ask: (action: string) => Promise<boolean>
   sessionsFile: string // where each project's last session id is kept (JSON)
+  /** A visible log for a project (the Terminal window's Claude tab), so the user can watch Claude work. */
+  log?: (dir: string) => (text: string) => void
 }
+
+// ANSI colours for the Claude tab (it's an xterm).
+const dim = (t: string): string => `\x1b[90m${t}\x1b[0m`
+const cyan = (t: string): string => `\x1b[36m${t}\x1b[0m`
+const amber = (t: string): string => `\x1b[33m${t}\x1b[0m`
+const clip = (t: string, max: number): string => (t.length > max ? t.slice(0, max) + dim(` … (${t.length - max} more chars)`) : t)
 
 interface ProjectState {
   sessionId?: string
@@ -122,14 +130,18 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
     const name = basename(dir)
     const abort = new AbortController()
     const poll = setInterval(() => j.cancelled() && abort.abort(), 500)
+    const write = deps.log?.(dir) ?? ((): void => {})
+    write(`\n${cyan('▶ You (via Orbi):')} ${message}\n`)
 
     const canUseTool: CanUseTool = async (tool, input): Promise<PermissionResult> => {
       // Claude's multiple-choice questions need a screen; have it ask in words, answered with the next message.
       if (tool === 'AskUserQuestion')
         return { behavior: 'deny', message: 'The user is away from the screen. Put the question in your reply and stop; they will answer in their next message.' }
       j.say(`Waiting for your OK: ${oneLine(describeClaudeTool(tool, input), 120)}`)
+      write(amber(`? Waiting for your OK to ${describeClaudeTool(tool, input)}`) + '\n')
       const ok = await deps.ask(`Claude Code (${name}) wants to ${describeClaudeTool(tool, input)}`)
       j.say(ok ? `Allowed: ${tool}` : `Denied: ${tool}`)
+      write(ok ? dim('  allowed') + '\n' : amber('  denied') + '\n')
       return ok ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The user said no (or did not answer in time).' }
     }
 
@@ -152,10 +164,22 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
         }
         if (m.type === 'assistant' && m.parent_tool_use_id === null) {
           for (const block of m.message.content) {
-            if (block.type === 'text' && block.text.trim()) j.say(oneLine(block.text))
-            else if (block.type === 'tool_use') j.say(`${block.name} ${oneLine(JSON.stringify(block.input), 100)}`)
+            if (block.type === 'text' && block.text.trim()) {
+              j.say(oneLine(block.text))
+              write(`\n${block.text.trim()}\n`)
+            } else if (block.type === 'tool_use') {
+              j.say(`${block.name} ${oneLine(JSON.stringify(block.input), 100)}`)
+              write(cyan(`● ${block.name}`) + ' ' + dim(clip(oneLine(JSON.stringify(block.input), 2000), 400)) + '\n')
+            }
+          }
+        } else if (m.type === 'user' && m.parent_tool_use_id === null && Array.isArray(m.message.content)) {
+          for (const block of m.message.content) {
+            if (typeof block !== 'object' || block.type !== 'tool_result') continue
+            const text = typeof block.content === 'string' ? block.content : Array.isArray(block.content) ? block.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n') : ''
+            if (text.trim()) write(dim(clip(text.trim().split('\n').slice(0, 12).map((l) => '  │ ' + l).join('\n'), 1500)) + '\n')
           }
         } else if (m.type === 'result') {
+          write(dim(`── ${m.subtype === 'success' ? 'done' : m.subtype} ──`) + '\n')
           if (m.subtype === 'success' && !m.is_error) {
             s.lastReply = m.result
             j.say(`Claude: ${oneLine(m.result)}`)

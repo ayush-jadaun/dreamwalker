@@ -21,7 +21,8 @@ export default defineConfig({
           index: resolve('src/preload/index.ts'),
           overlay: resolve('src/preload/overlay.ts'),
           companion: resolve('src/preload/companion.ts'),
-          confirm: resolve('src/preload/confirm.ts')
+          confirm: resolve('src/preload/confirm.ts'),
+          console: resolve('src/preload/console.ts')
         }
       }
     }
@@ -34,7 +35,8 @@ export default defineConfig({
           index: resolve('src/renderer/index.html'),
           overlay: resolve('src/renderer/overlay.html'),
           companion: resolve('src/renderer/companion.html'),
-          confirm: resolve('src/renderer/confirm.html')
+          confirm: resolve('src/renderer/confirm.html'),
+          console: resolve('src/renderer/console.html')
         }
       }
     }
