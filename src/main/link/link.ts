@@ -135,6 +135,10 @@ export function systemInstruction(agentName: string): string {
     'open_file to show it. For documents that need fresh',
     'facts from the web (prices, comparisons, news), use start_research instead: it works in the background.',
     'Use clicking and typing only when no direct tool fits.',
+    // The extension reads the real page and clicks by element; screenshots + pc_ui_elements guessed (2026-12-20).
+    'For anything in a web page (logins, forms, reading, clicking links), use browser_read, then browser_click /',
+    'browser_type with its ids, and browser_tabs for tabs: exact, and they wait for pages to load. Use pc_ui_elements',
+    'or screenshots for web pages only if browser_read says the extension is not connected.',
     // "Click on it" (a live stream on the YouTube home page) became a NEW search, and the video the user
     // pointed at was lost (2026-10-27). Pointing at something on screen means THAT thing.
     'But when the user points at something already on the screen ("click on it", "open that video", "the',

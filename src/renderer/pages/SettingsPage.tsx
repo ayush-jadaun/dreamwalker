@@ -1,8 +1,8 @@
 // SETTINGS: name, theme, and the switches. Every change goes to main, which validates it (main is the
 // only judge of what's allowed) and answers with the saved settings, or an error message to show.
 
-import { useState } from 'react'
-import type { Settings, Theme, WakeStatus } from '../../shared/ipc'
+import { useEffect, useState } from 'react'
+import type { BrowserExtInfo, Settings, Theme, WakeStatus } from '../../shared/ipc'
 import { cleanError } from '../store'
 
 const THEMES: Array<[Theme, string, string[]]> = [
@@ -16,6 +16,13 @@ export function SettingsPage(props: { settings: Settings; wake: WakeStatus }) {
   const [name, setName] = useState(settings.agentName)
   const [userName, setUserName] = useState(settings.userName)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [ext, setExt] = useState<BrowserExtInfo | null>(null)
+  useEffect(() => {
+    const load = (): void => void window.dreamwalker.getBrowserExt().then(setExt).catch(() => undefined)
+    load()
+    const timer = setInterval(load, 3000) // picks up a browser connecting after "Load unpacked"
+    return () => clearInterval(timer)
+  }, [])
 
   const save = (patch: Partial<Settings>, success?: string): void => {
     setMessage(null)
@@ -139,6 +146,23 @@ export function SettingsPage(props: { settings: Settings; wake: WakeStatus }) {
             }}
           >
             {clearing ? 'Clearing…' : 'Clear history'}
+          </button>
+        </div>
+      </section>
+
+      <section className="setting">
+        <h2 className="rail-label">Browser</h2>
+        <div className="toggle">
+          <span>
+            <strong>{ext?.connected.length ? `Orbi extension: connected in ${ext.connected.join(', ')}` : 'Orbi extension: not connected'}</strong>
+            <small>
+              Lets {settings.agentName} read web pages and click and type in them exactly, in your own browser with your logins. To add it
+              (Chrome, Opera, Edge, Brave): open the extensions page (chrome://extensions or opera://extensions), turn on Developer mode,
+              click Load unpacked and pick this folder. It talks only to Dreamwalker on this computer.
+            </small>
+          </span>
+          <button type="button" className="btn" onClick={() => void window.dreamwalker.openBrowserExtFolder()}>
+            Open folder
           </button>
         </div>
       </section>

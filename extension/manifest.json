@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Orbi",
+  "version": "1.0.0",
+  "description": "Lets Orbi (Dreamwalker) read and use web pages in this browser. Talks only to Dreamwalker on this computer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5ZlgwNK0kBIOca6CcKK+Pnh+dQtY8OOqFhydLYWBPg3p5dZhw19K6uBD2twjd2ZNP3HyoJItaKZTBSDnG9cZqPov0BwYGimpd0+canfE8R9JaScwkMMw9JsneRH4yuLJkVudzTddLG1B4B+pjeoVKAQ75CVvJCbpA9IpK/G5zVwCfEN9KuZLd1vDmUde0LriZ1QjtSs2C/4QcdiELF8lMibuBBz+TMpRDsXMDN1zsEvWeM8BJHRXFbMeUbh+4BMApdb17PT7MWyBO/WC7eAZpUVtiZlRpHv2SdeGug5EXX2YRqXGYQPlck47Ppn2PYSBwo0T72RGP8jvUr73W+A3IQIDAQAB",
+  "background": { "service_worker": "background.js" },
+  "permissions": ["tabs", "scripting", "debugger", "alarms"],
+  "host_permissions": ["<all_urls>"]
+}

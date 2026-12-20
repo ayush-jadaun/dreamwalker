@@ -93,8 +93,16 @@ export const IPC = {
   editFact: 'memory:edit',
   forgetFact: 'memory:forget', // runs forget
   clearMemoryNote: 'memory:clear-note',
-  openMemoryFolder: 'memory:open-folder'
+  openMemoryFolder: 'memory:open-folder',
+  // Settings → Browser: which browsers have the Orbi extension, and its folder (to "Load unpacked").
+  getBrowserExt: 'browser-ext:get',
+  openBrowserExtFolder: 'browser-ext:open-folder'
 } as const
+
+export interface BrowserExtInfo {
+  connected: string[] // browsers with the extension, most recently used first
+  folder: string
+}
 
 export interface SystemInfo {
   hostname: string
@@ -484,6 +492,8 @@ export interface DreamwalkerApi {
   forgetFact(id: number): Promise<Record<string, unknown>>
   clearMemoryNote(): Promise<void>
   openMemoryFolder(): Promise<void>
+  getBrowserExt(): Promise<BrowserExtInfo>
+  openBrowserExtFolder(): Promise<void>
   saveRoutine(name: string, steps: string[]): Promise<Record<string, unknown>>
   deleteRoutine(name: string): Promise<Record<string, unknown>>
   watchScreen(condition: string, minutes: number): Promise<Record<string, unknown>>

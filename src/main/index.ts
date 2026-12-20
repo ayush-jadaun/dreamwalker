@@ -25,6 +25,7 @@ import {
   type TranscriptPiece,
   type RemoteInfo,
   type MemoryInfo,
+  type BrowserExtInfo,
   type RoutineInfo,
   type WakeStatus
 } from '../shared/ipc'
@@ -48,6 +49,9 @@ import { claudeTools } from './hands/claude'
 import { FactStore, memoryTools } from './hands/remember'
 import { terminalTools } from './hands/shell'
 import { Terminals, markQuitting } from './terminals'
+import { BrowserLink } from './browserLink'
+import { browserTools } from './hands/browser'
+import { openThroughExtension } from './hands/system'
 import { RoutineStore, routineTools, routinesInstruction } from './hands/routines'
 import { saveInDownloads } from './hands/files'
 import { researchTools } from './agent/research'
@@ -481,6 +485,16 @@ registerTools(
   })
 )
 registerTools(terminalTools(() => terminals))
+// Web pages through the Orbi browser extension (extension/): exact, where screenshots guess.
+const browserLink = new BrowserLink()
+browserLink.start()
+registerTools(browserTools(() => browserLink))
+openThroughExtension(async (url, browser, current) => {
+  if (!browserLink.has(browser)) return null
+  const r = await browserLink.request('open', { url, newTab: !current }, browser)
+  return r.ok ? r : null
+})
+const extensionFolder = (): string => join(app.getAppPath(), 'extension')
 // Long-term memory the user controls (hands/remember.ts): remembered facts + search over saved sessions.
 let factStore: FactStore | null = null
 function facts(): FactStore {
@@ -1613,6 +1627,8 @@ function registerIpc(): void {
   }
   ipcMain.handle(IPC.listRoutines, (): RoutineInfo[] => routines.all())
   // Memory page.
+  ipcMain.handle(IPC.getBrowserExt, (): BrowserExtInfo => ({ connected: browserLink.browsers(), folder: extensionFolder() }))
+  ipcMain.handle(IPC.openBrowserExtFolder, () => shell.openPath(extensionFolder()).then(() => undefined))
   ipcMain.handle(IPC.getMemory, (): MemoryInfo => ({ facts: facts().list(), note: memoryNote, auto: settings.memory, folder: app.getPath('userData') }))
   ipcMain.handle(IPC.addFact, (_event, fact: unknown) => runUiTool('remember', { fact: text(fact) }))
   ipcMain.handle(IPC.forgetFact, (_event, id: unknown) => runUiTool('forget', { id: Number(id) }))
@@ -1951,6 +1967,7 @@ app.on('before-quit', () => {
   quitting = true
   markQuitting()
   terminals.dispose()
+  browserLink.stop()
   globalShortcut.unregisterAll()
   tasks.cancelAll() // never leave background processes running after Dreamwalker quits
   stopInputHost()

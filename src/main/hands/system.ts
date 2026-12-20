@@ -73,6 +73,12 @@ const PRIVATE_FLAG: Record<string, string> = { chrome: '--incognito', edge: '--i
 // The browser used last (named, or opened with open_app): later links go there too, and tab: "current" uses it.
 // "Open Opera and search overleaf" sent the search to Chrome, the default browser (2026-12-20).
 let lastBrowser: { browser: string; incognito: boolean } | null = null
+// Set by index.ts: open through the Orbi browser extension when that browser has it (exact tab control, waits
+// for the page to load). Returns null when no browser with the extension fits, then the usual way is used.
+let viaExtension: ((url: string, browser: string | undefined, current: boolean) => Promise<Record<string, unknown> | null>) | null = null
+export function openThroughExtension(fn: typeof viaExtension): void {
+  viaExtension = fn
+}
 export function browserKey(appName: string): string | null {
   const n = appName.toLowerCase()
   return Object.keys(BROWSERS).find((k) => n.includes(k === 'edge' ? 'microsoft edge' : k)) ?? null
@@ -119,6 +125,14 @@ export const openUrl: Tool = {
       return { ok: false, error: `Only https:// links are allowed, got ${url.protocol}` }
     }
 
+    if (viaExtension && !args.incognito) {
+      const named = str(args.browser) && str(args.browser) !== 'default' ? str(args.browser) : lastBrowser?.browser
+      const r = await viaExtension(url.href, named, args.tab === 'current').catch(() => null)
+      if (r?.ok) {
+        lastBrowser = { browser: String(r.browser), incognito: false }
+        return { ok: true, opened: String(r.url ?? url.href), title: r.title, where: `${args.tab === 'current' ? 'the current' : 'a new'} ${String(r.browser)} tab (loaded)` }
+      }
+    }
     // "In the same window": type it into the window in front of the browser used last (or the one named).
     if (args.tab === 'current' && isWindows) {
       const named = str(args.browser) && str(args.browser) !== 'default' ? str(args.browser) : ''

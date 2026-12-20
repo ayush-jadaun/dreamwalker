@@ -228,4 +228,47 @@ export const mediaControl: Tool = {
   }
 }
 
-export const KEY_TOOLS: Tool[] = [pressKeys, mediaControl, getBrightnessTool, setBrightnessTool]
+// Virtual desktops: Win+Ctrl+←/→, Win+Ctrl+D (new), Win+Tab (all of them). SendKeys has no Windows key, so
+// press_keys couldn't (2026-12-20). The key codes come from this fixed table, never from the AI.
+const DESKTOP_KEYS: Record<string, number[]> = { left: [0x5b, 0x11, 0x25], right: [0x5b, 0x11, 0x27], new: [0x5b, 0x11, 0x44], overview: [0x5b, 0x09] }
+export const switchDesktop: Tool = {
+  name: 'switch_desktop',
+  description:
+    'Windows virtual desktops: direction "left" / "right" moves to the previous / next desktop, "new" makes a new one ' +
+    'and goes there, "overview" shows all desktops and windows (Task View). `times` moves several desktops (1-9).',
+  parameters: {
+    type: 'object',
+    properties: { direction: { type: 'string', enum: ['left', 'right', 'new', 'overview'] }, times: { type: 'integer', minimum: 1, maximum: 9 } },
+    required: ['direction']
+  },
+  risk: 'low',
+  effect: 'write',
+  harmlessFor: (args) => args.direction !== 'new', // moving between desktops changes nothing that lasts
+  family: 'pc-control',
+  describe: (args) => (args.direction === 'new' ? 'Make a new virtual desktop' : args.direction === 'overview' ? 'Show all desktops (Task View)' : `Switch to the desktop on the ${str(args.direction)}`),
+  async run(args) {
+    if (!isWindows) return { ok: false, error: isMac ? 'On a Mac, use press_keys with ctrl+left / ctrl+right (Spaces).' : NOT_SUPPORTED }
+    const keys = DESKTOP_KEYS[str(args.direction)]
+    if (!keys) return { ok: false, error: 'direction must be left, right, new or overview' }
+    const times = args.direction === 'left' || args.direction === 'right' ? Math.min(9, Math.max(1, Number(args.times) || 1)) : 1
+    await psJson(
+      `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class DwDesk { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); }
+'@
+       $k = $env:DW_KEYS.Split(',') | ForEach-Object { [byte][int]$_ }
+       for ($t = 0; $t -lt [int]$env:DW_TIMES; $t++) {
+         foreach ($v in $k) { [DwDesk]::keybd_event($v, 0, 0, [UIntPtr]::Zero) }
+         [array]::Reverse($k); foreach ($v in $k) { [DwDesk]::keybd_event($v, 0, 2, [UIntPtr]::Zero) }; [array]::Reverse($k)
+         Start-Sleep -Milliseconds 350
+       }
+       'null'`,
+      { keys: keys.join(','), times: String(times) }
+    )
+    return { ok: true, did: describeDesktop(str(args.direction), times) }
+  }
+}
+const describeDesktop = (d: string, n: number): string =>
+  d === 'new' ? 'made a new desktop and switched to it' : d === 'overview' ? 'opened Task View' : `moved ${n} desktop${n > 1 ? 's' : ''} to the ${d}`
+
+export const KEY_TOOLS: Tool[] = [pressKeys, mediaControl, getBrightnessTool, setBrightnessTool, switchDesktop]
