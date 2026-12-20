@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runPowerShell } from './process'
+import { appWindows, isMac, macApps, macFocus, macOpenApp, macVolume, macWindows } from './mac'
 
 export const isWindows = process.platform === 'win32'
 export const NOT_WINDOWS = 'This tool only works on Windows so far.'
@@ -66,6 +67,7 @@ export interface VolumeState {
 const AUDIO_PRELUDE = `Add-Type -TypeDefinition @'\n${AUDIO_CS}\n'@\n`
 
 export function getVolume(): Promise<VolumeState> {
+  if (isMac) return macVolume()
   return psJson<VolumeState>(
     `${AUDIO_PRELUDE}[pscustomobject]@{ level = [math]::Round([DwAudio]::Get() * 100); muted = [DwAudio]::Muted() } | ConvertTo-Json -Compress`
   )
@@ -73,6 +75,7 @@ export function getVolume(): Promise<VolumeState> {
 
 // Values arrive as DATA (env vars), and are checked again in PowerShell before use.
 export function setVolume(change: { level?: number; muted?: boolean }): Promise<VolumeState> {
+  if (isMac) return macVolume(change)
   return psJson<VolumeState>(
     `${AUDIO_PRELUDE}
      if ($env:DW_LEVEL -ne '') { $l = [double]$env:DW_LEVEL; if ($l -lt 0 -or $l -gt 100) { throw 'level must be 0-100' }; [DwAudio]::Set([float]($l / 100)) }
@@ -92,7 +95,8 @@ export interface WindowInfo {
   title: string
 }
 
-export function listWindows(): Promise<WindowInfo[]> {
+export async function listWindows(): Promise<WindowInfo[]> {
+  if (isMac) return appWindows(await macWindows())
   return psJson<WindowInfo[]>(
     // -InputObject @(...): Windows PowerShell 5.1 has no -AsArray, and piping a one-item list into
     // ConvertTo-Json would turn it into a single object instead of a list.
@@ -121,6 +125,7 @@ public static class DwWin {
 }`
 
 export function focusWindow(pid: number): Promise<{ focused: boolean; title: string }> {
+  if (isMac) return macFocus(pid)
   return psJson(
     `Add-Type -TypeDefinition @'\n${FOCUS_CS}\n'@
      $p = Get-Process -Id ([int]$env:DW_PID) -ErrorAction Stop
@@ -235,6 +240,7 @@ export interface StartApp {
 let appsCache: { at: number; apps: StartApp[] } | null = null
 
 export async function listStartApps(): Promise<StartApp[]> {
+  if (isMac) return macApps()
   if (appsCache && Date.now() - appsCache.at < 5 * 60_000) return appsCache.apps
   const apps = await psJson<StartApp[]>(
     `ConvertTo-Json -Compress -InputObject @(Get-StartApps | ForEach-Object { [pscustomobject]@{ name = $_.Name; appId = $_.AppID } })`,
@@ -247,7 +253,9 @@ export async function listStartApps(): Promise<StartApp[]> {
 
 // Launch through the Start menu's own list ("shell:AppsFolder\<id>"), which works the same for normal
 // desktop programs and Microsoft Store apps.
+// On a Mac, appId is the .app's path (mac.ts macApps).
 export async function launchStartApp(appId: string): Promise<void> {
+  if (isMac) return macOpenApp(appId)
   await psJson(`Start-Process ('shell:AppsFolder\\' + $env:DW_ID); 'null'`, { id: appId })
 }
 

@@ -10,6 +10,8 @@ import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { BrowserWindow, screen } from 'electron'
+import { findTitled, isMac, macBattery, macClick, macKeys, macMediaKey, macPressClose, macFocus, macScroll, macType, macWindows, oursAt, rectToPhysical, toPoints } from './mac'
 
 const INPUT_CS = String.raw`using System;
 using System.Text;
@@ -430,6 +432,7 @@ class InputHost {
 
   request(op: string, args: Record<string, unknown>, timeoutMs = 20_000): Promise<Record<string, unknown>> {
     const run = async (): Promise<Record<string, unknown>> => {
+      if (process.platform !== 'win32') throw new Error('This needs Windows (UI Automation).') // mac: see the isMac branches below
       await this.start()
       const id = this.nextId++
       return new Promise((resolve, reject) => {
@@ -475,11 +478,19 @@ export async function focusElement(title: string, type: string, name: string, nt
 }
 
 export async function bringToFront(title: string): Promise<boolean> {
+  if (isMac) {
+    const w = findTitled(await macWindows(), title)
+    return w ? (await macFocus(w.pid, w.title)).focused : false
+  }
   return (await host.request('front', { title })).front === true
 }
 
 // What's under a point ("Button|Install"), and whether it belongs to Dreamwalker itself.
 export async function whatIsAt(x: number, y: number): Promise<{ what: string; ours: boolean }> {
+  if (isMac) {
+    const at = await macAt(x, y)
+    return { what: at.window ? `Window|${at.window.title || at.window.owner}` : '', ours: at.ours }
+  }
   const r = await host.request('what', { x, y })
   return { what: String(r.what ?? ''), ours: r.ours === true }
 }
@@ -487,25 +498,44 @@ export async function whatIsAt(x: number, y: number): Promise<{ what: string; ou
 // Click a screen point (physical pixels). Refuses if the point is on a Dreamwalker window (incl. its
 // confirmation dialog): checked again right before clicking, in the same step.
 export async function clickAt(x: number, y: number, right: boolean, count: number): Promise<{ clicked: boolean }> {
+  if (isMac) {
+    const at = await macAt(x, y)
+    if (at.ours) return { clicked: false }
+    await macClick(at.p.x, at.p.y, right, count)
+    return { clicked: true }
+  }
   return { clicked: (await host.request('click', { x, y, right, count })).clicked === true }
 }
 
 export async function scrollAt(x: number, y: number, notches: number): Promise<{ scrolled: boolean }> {
+  if (isMac) {
+    const at = await macAt(x, y)
+    if (at.ours) return { scrolled: false }
+    await macScroll(at.p.x, at.p.y, notches)
+    return { scrolled: true }
+  }
   return { scrolled: (await host.request('scroll', { x, y, n: notches })).scrolled === true }
 }
 
 // Type into whatever has the keyboard focus. Refuses if that's Dreamwalker.
 export async function typeText(text: string, enter: boolean): Promise<{ typed: boolean }> {
+  if (isMac) return { typed: await macType(text, enter, process.pid) }
   return { typed: (await host.request('type', { text, enter }, 60_000)).typed === true }
 }
 
 // Tap one key (Enter, Backspace, Esc, Tab: the phone's live view) in the window in front. Refuses if that's Dreamwalker.
 const TAP_KEYS = { enter: 0x0d, backspace: 0x08, escape: 0x1b, tab: 0x09 } as const
+const MAC_TAP = { enter: 36, backspace: 51, escape: 53, tab: 48 } as const
 export async function tapKey(key: keyof typeof TAP_KEYS): Promise<{ pressed: boolean }> {
+  if (isMac) return { pressed: await macKeys({ code: MAC_TAP[key], char: '', mods: [] }, 1, process.pid) }
   return { pressed: (await host.request('key', { vk: TAP_KEYS[key] })).pressed === true }
 }
 
 export async function windowRect(title: string): Promise<{ rect: string }> {
+  if (isMac) {
+    const w = findTitled(await macWindows(), title)
+    return { rect: w ? rectToPhysical(w, screen.getPrimaryDisplay().scaleFactor) : '' }
+  }
   return { rect: String((await host.request('rect', { title })).rect ?? '') }
 }
 
@@ -516,6 +546,7 @@ export function parseRect(rect: string): { left: number; top: number; width: num
 
 // Ctrl+A in the window in front (refused if that is Dreamwalker).
 export async function selectAll(): Promise<boolean> {
+  if (isMac) return macKeys({ code: -1, char: 'a', mods: ['command down'] }, 1, process.pid)
   return (await host.request('selectall', {})).done === true
 }
 
@@ -534,6 +565,7 @@ export async function othersPlaying(): Promise<{ playing: boolean; peak: number;
 
 // The laptop's battery (Windows' power status): null when there is no battery.
 export async function batteryStatus(): Promise<{ percent: number; pluggedIn: boolean | null; minutesLeft: number | null } | null> {
+  if (isMac) return macBattery()
   const [ac, percent, seconds] = String((await host.request('power', {}, 8000)).power ?? '').split(',').map(Number)
   if (!Number.isFinite(percent) || percent === 255) return null
   return { percent, pluggedIn: ac === 1 ? true : ac === 0 ? false : null, minutesLeft: seconds > 0 ? Math.round(seconds / 60) : null }
@@ -541,6 +573,17 @@ export async function batteryStatus(): Promise<{ percent: number; pluggedIn: boo
 
 // Close one window by its exact title; see CloseTitled in the C# above.
 export async function closeWindowTitled(title: string): Promise<'closed' | 'gone' | 'still open'> {
+  if (isMac) {
+    const w = findTitled(await macWindows(), title)
+    if (!w) return 'gone'
+    await macPressClose(w.pid, w.title)
+    // Watch THAT window (by its id), like the Windows side: the app itself usually keeps running.
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 100))
+      if (!(await macWindows()).some((x) => x.id === w.id)) return 'closed'
+    }
+    return 'still open'
+  }
   const r = String((await host.request('close', { title }, 10_000)).result ?? 'still open')
   return r === 'closed' || r === 'gone' ? r : 'still open'
 }
@@ -548,5 +591,20 @@ export async function closeWindowTitled(title: string): Promise<'closed' | 'gone
 const MEDIA_KEYS = { play_pause: 0xb3, next: 0xb0, previous: 0xb1, stop: 0xb2 } as const
 export type MediaAction = keyof typeof MEDIA_KEYS
 export async function mediaKey(action: MediaAction): Promise<void> {
+  if (isMac) return macMediaKey(action)
   await host.request('media', { vk: MEDIA_KEYS[action] })
+}
+
+// ── macOS (mac.ts) ── pcinput's callers speak physical pixels; macOS input speaks points (see toPoints).
+// Our click-through windows (the glow, the companion: the non-focusable ones) never count as "ours",
+// like on Windows where click-through windows are invisible to WindowFromPoint. Every other window of
+// ours (confirmation dialog, badge, main, Terminal) does: a click on it is refused.
+async function macAt(x: number, y: number) {
+  const p = toPoints({ x, y }, screen.getPrimaryDisplay().scaleFactor)
+  const skip = new Set(
+    BrowserWindow.getAllWindows()
+      .filter((w) => !w.isDestroyed() && !w.isFocusable())
+      .map((w) => Number(w.getMediaSourceId().split(':')[1]))
+  )
+  return { p, ...oursAt(await macWindows(), p.x, p.y, process.pid, skip) }
 }

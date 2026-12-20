@@ -4,6 +4,7 @@ import { shell } from 'electron'
 import os from 'node:os'
 import type { Tool } from './tool'
 import { fuzzyRank } from './fuzzy'
+import { isMac, NOT_SUPPORTED } from './mac'
 import { batteryStatus, closeWindowTitled, navigateTop } from './pcinput'
 import {
   NOT_WINDOWS,
@@ -49,7 +50,7 @@ export const getSystemStats: Tool = {
   async run() {
     const mb = (b: number): number => Math.round(b / 1024 / 1024)
     // "CPU, memory and battery" got "I cannot check your battery" (live test, 2026-10-20).
-    const battery = isWindows ? await batteryStatus().catch(() => null) : null
+    const battery = isWindows || isMac ? await batteryStatus().catch(() => null) : null
     return {
       ok: true,
       battery: battery ?? 'no battery found (a desktop, or Windows did not say)',
@@ -133,7 +134,7 @@ export const openUrl: Tool = {
     if (browser !== 'default') {
       const exe = BROWSERS[browser]
       if (!exe) return { ok: false, error: `Unknown browser "${browser}". Choose one of: ${Object.keys(BROWSERS).join(', ')}` }
-      if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+      if (!isWindows) return { ok: false, error: isMac ? 'Choosing a browser works only on Windows so far: leave out browser (and incognito) to use the default browser.' : NOT_WINDOWS }
       try {
         await openInBrowser(exe, url.href, incognito ? PRIVATE_FLAG[browser] : '')
       } catch {
@@ -178,7 +179,7 @@ export const openApp: Tool = {
   effect: 'write',
   describe: (args) => `Open the app "${str(args.name)}"`,
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     const asked = str(args.name)
     if (!asked) return { ok: false, error: 'Which app?' }
     const apps = await listStartApps()
@@ -228,7 +229,7 @@ export const listOpenWindows: Tool = {
   effect: 'read',
   untrustedOutput: true, // window titles are outside text (a web page's title, a file name...)
   async run() {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     return { ok: true, windows: await listWindows() }
   }
 }
@@ -281,7 +282,7 @@ export const focusAppWindow: Tool = {
   effect: 'write',
   describe: (args) => `Bring "${str(args.window)}" to the front`,
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     const found = await findWindow(str(args.window))
     if (typeof found === 'string') return { ok: false, error: found }
     const r = await focusWindow(found.pid)
@@ -325,7 +326,7 @@ export const closeApp: Tool = {
       : `Close these ${titles.length} windows (unsaved work in them could be lost):\n${titles.join('\n')}`
   },
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     try {
       const titles = await closeTargets(args)
       const results: Record<string, string> = {}
@@ -351,7 +352,7 @@ export const getVolumeTool: Tool = {
   risk: 'low',
   effect: 'read',
   async run() {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     return { ok: true, ...(await getVolume()) }
   }
 }
@@ -373,7 +374,7 @@ export const setVolumeTool: Tool = {
       .filter(Boolean)
       .join(' and ') || 'Change the volume',
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     const level = typeof args.level === 'number' ? Math.round(args.level) : undefined
     const muted = typeof args.muted === 'boolean' ? args.muted : undefined
     if (level === undefined && muted === undefined) return { ok: false, error: 'Give a level (0-100) or muted (true/false).' }

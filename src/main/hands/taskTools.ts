@@ -5,13 +5,14 @@
 import type { TaskManager } from '../tasks/tasks'
 import { folderInside } from './files'
 import type { Tool } from './tool'
-import { NOT_WINDOWS, isWindows } from './windows'
+import { isWindows } from './windows'
+import { isMac, NOT_SUPPORTED } from './mac'
 
 export function taskTools(tasks: () => TaskManager): Tool[] {
   const startTask: Tool = {
     name: 'start_task',
     description:
-      'Start a LONG PowerShell command in the background (downloads, zipping, installs, builds, big copies) and ' +
+      `Start a LONG ${isMac ? 'zsh' : 'PowerShell'} command in the background (downloads, zipping, installs, builds, big copies) and ` +
       'keep talking while it runs. Give it a short title. You will be told when it finishes; you can also ' +
       'check with list_tasks or stop it with cancel_task. For quick commands use run_command instead.',
     parameters: {
@@ -27,7 +28,7 @@ export function taskTools(tasks: () => TaskManager): Tool[] {
     effect: 'write',
     describe: (args) => `Start a background task "${String(args.title)}":\n\n    ${String(args.command)}`,
     async run(args) {
-      if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+      if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
       if (typeof args.command !== 'string' || !args.command.trim()) return { ok: false, error: 'command is required' }
       const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 60) : 'Background task'
       try {

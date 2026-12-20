@@ -6,19 +6,22 @@
 // exact command and saying yes, not escaping. The command still travels as data (env var) into a
 // fixed wrapper script, so the wrapper itself can't be broken.
 
-import { runPowerShell, type RunResult } from './process'
+import { runPowerShell, runProgram, type RunResult } from './process'
 import { folderInside } from './files'
 import type { Tool } from './tool'
-import { NOT_WINDOWS, isWindows } from './windows'
+import { isWindows } from './windows'
+import { isMac, NOT_SUPPORTED, zshCommand } from './mac'
 import type { Terminals } from '../terminals'
 
 const MAX_OUTPUT_CHARS = 8000
 
 export const runCommand: Tool = {
   name: 'run_command',
-  description:
-    'Run a PowerShell command and return its output (e.g. "git status", "ipconfig", "Get-ChildItem *.pdf"). ' +
-    'Optional folder to run it in. Times out after 60 s. The user must approve every command.',
+  description: isMac
+    ? 'Run a zsh command on this Mac and return its output (e.g. "git status", "ifconfig", "ls *.pdf"). ' +
+      'Optional folder to run it in. Times out after 60 s. The user must approve every command.'
+    : 'Run a PowerShell command and return its output (e.g. "git status", "ipconfig", "Get-ChildItem *.pdf"). ' +
+      'Optional folder to run it in. Times out after 60 s. The user must approve every command.',
   parameters: {
     type: 'object',
     properties: { command: { type: 'string' }, folder: { type: 'string' } },
@@ -27,9 +30,9 @@ export const runCommand: Tool = {
   risk: 'high',
   effect: 'write',
   untrustedOutput: true,
-  describe: (args) => `Run this command in PowerShell:\n\n    ${String(args.command)}`,
+  describe: (args) => `Run this command in ${isMac ? 'zsh' : 'PowerShell'}:\n\n    ${String(args.command)}`,
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     if (typeof args.command !== 'string' || !args.command.trim()) return { ok: false, error: 'command is required' }
     let cwd: string
     try {
@@ -37,12 +40,15 @@ export const runCommand: Tool = {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
-    const r: RunResult = await runPowerShell(
-      // Our fixed wrapper: build the command from the env var and run it, errors included in output.
-      '& ([scriptblock]::Create($env:DW_CMD)) 2>&1 | Out-String -Width 200',
-      { cmd: args.command },
-      { timeoutMs: 60_000, maxOutputBytes: 64 * 1024, cwd }
-    )
+    const zsh = isMac ? zshCommand(args.command) : null
+    const r: RunResult = zsh
+      ? await runProgram(zsh.file, zsh.args, { timeoutMs: 60_000, maxOutputBytes: 64 * 1024, cwd, env: zsh.env })
+      : await runPowerShell(
+          // Our fixed wrapper: build the command from the env var and run it, errors included in output.
+          '& ([scriptblock]::Create($env:DW_CMD)) 2>&1 | Out-String -Width 200',
+          { cmd: args.command },
+          { timeoutMs: 60_000, maxOutputBytes: 64 * 1024, cwd }
+        )
     const output = (r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim()
     const result = {
       exitCode: r.exitCode,
@@ -66,7 +72,7 @@ export function terminalTools(terms: () => Terminals): Tool[] {
     {
       name: 'open_terminal',
       description:
-        'Open a NEW visible terminal (PowerShell) in Dreamwalker\'s Terminal window, optionally in a folder. The user sees it and ' +
+        `Open a NEW visible terminal (${isMac ? 'zsh' : 'PowerShell'}) in Dreamwalker's Terminal window, optionally in a folder. The user sees it and ` +
         'can type in it too. Then use terminal_run to type commands into it and see their output, and terminal_read to look at it again. ' +
         'Prefer this over run_command when the user wants to see it happen, or for long-running or interactive programs (npm run dev, a server, a REPL).',
       parameters: { type: 'object', properties: { folder: { type: 'string' } } },
@@ -74,7 +80,7 @@ export function terminalTools(terms: () => Terminals): Tool[] {
       effect: 'write',
       describe: (args) => `Open a terminal${args.folder ? ` in "${String(args.folder)}"` : ''}`,
       async run(args) {
-        if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+        if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
         try {
           const tab = await terms().openShell(await folderInside(args.folder))
           return { ok: true, tab: tab.id, folder: tab.cwd, note: 'Shown to the user. Type into it with terminal_run.' }

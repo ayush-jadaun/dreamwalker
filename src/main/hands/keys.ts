@@ -7,7 +7,8 @@ import { listWindows } from './windows'
 import { findWindow } from './system'
 import { isHarmless, normalise, toSendKeys } from './keymap'
 import type { Tool, ToolResult } from './tool'
-import { NOT_WINDOWS, focusWindow, isWindows, psJson } from './windows'
+import { focusWindow, isWindows, psJson } from './windows'
+import { isMac, macKeys, NOT_SUPPORTED, toMacKeys, type MacKey } from './mac'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 
@@ -40,7 +41,8 @@ export const pressKeys: Tool = {
     'space or "k" on YouTube, skip = right / "l", new tab = ctrl+t. Pass `window` (title or program name, e.g. ' +
     '"Chrome") to bring it to the front first; otherwise the keys go to the window in front. Keys: letters, digits, ' +
     'F1-F12, enter, esc, tab, space, backspace, delete, arrows, home, end, pageup, pagedown, with ctrl/alt/shift ' +
-    '(e.g. "ctrl+shift+t"). `times` repeats it (1-10). It cannot type text or click.',
+    '(e.g. "ctrl+shift+t"). `times` repeats it (1-10). It cannot type text or click.' +
+    (isMac ? ' On this Mac, ctrl means Command (ctrl+t = Cmd+T); cmd and option work too.' : ''),
   parameters: {
     type: 'object',
     properties: {
@@ -58,16 +60,19 @@ export const pressKeys: Tool = {
   harmlessFor: (args) => isHarmless(str(args.keys)),
   effect: 'write',
   describe(args) {
-    toSendKeys(str(args.keys)) // pre-check: refuse unknown keys before asking anyone anything
+    if (isMac) toMacKeys(str(args.keys))
+    else toSendKeys(str(args.keys)) // pre-check: refuse unknown keys before asking anyone anything
     const times = typeof args.times === 'number' && args.times > 1 ? ` ×${Math.min(10, Math.floor(args.times))}` : ''
     const where = str(args.window) ? ` in "${str(args.window)}"` : ' in the window in front'
     return `Press ${normalise(str(args.keys))}${times}${where}`
   },
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
     let code: string
+    let macKey: MacKey | null = null
     try {
-      code = toSendKeys(str(args.keys))
+      if (isMac) macKey = toMacKeys(str(args.keys))
+      code = isMac ? '' : toSendKeys(str(args.keys))
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
@@ -80,7 +85,7 @@ export const pressKeys: Tool = {
       if (!f.focused) return { ok: false, error: `Windows didn't let "${f.title}" come to the front, so I didn't press anything.` }
       target = `"${f.title}"`
     }
-    const r = await sendKeys(code, times)
+    const r = macKey ? { sent: await macKeys(macKey, times, process.pid) } : await sendKeys(code, times)
     if (!r.sent) {
       return { ok: false, error: "Dreamwalker's own window is in front, so I didn't press anything. Say which app the keys are for (e.g. Chrome)." }
     }
@@ -107,6 +112,8 @@ function setBrightness(level: number): Promise<{ level: number }> {
     { level: String(level) }
   )
 }
+// macOS has no built-in command for the display brightness (only private frameworks or extra tools).
+const MAC_NO_BRIGHTNESS = "I can't change the brightness on a Mac yet: use the brightness keys (F1 / F2) or Control Centre."
 const NO_BRIGHTNESS = "This screen doesn't let Windows change its brightness (usually an external monitor: use its own buttons)."
 
 export const getBrightnessTool: Tool = {
@@ -116,7 +123,8 @@ export const getBrightnessTool: Tool = {
   risk: 'low',
   effect: 'read',
   async run() {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
+    if (isMac) return { ok: false, error: MAC_NO_BRIGHTNESS }
     try {
       return { ok: true, ...(await getBrightness()) }
     } catch {
@@ -133,7 +141,8 @@ export const setBrightnessTool: Tool = {
   effect: 'write',
   describe: (args) => `Set the screen brightness to ${Math.round(Number(args.level))}%`,
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
+    if (isMac) return { ok: false, error: MAC_NO_BRIGHTNESS }
     const level = Math.round(Number(args.level))
     if (!Number.isFinite(level) || level < 0 || level > 100) return { ok: false, error: 'Brightness must be 0-100.' }
     let before: { level: number }
@@ -201,7 +210,8 @@ export const mediaControl: Tool = {
   effect: 'write',
   describe: (args) => `Media key: ${String(args.action ?? 'play_pause').replace('_', '/')}`,
   async run(args) {
-    if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+    if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
+    if (args.action === 'skip_ad' && isMac) return { ok: false, error: "On a Mac I can't find YouTube's Skip button by name yet: take_screenshot of the browser and pc_click it." }
     if (args.action === 'skip_ad') return skipAd()
     const action = (['play_pause', 'next', 'previous', 'stop'] as const).find((a) => a === args.action) ?? 'play_pause'
     try {

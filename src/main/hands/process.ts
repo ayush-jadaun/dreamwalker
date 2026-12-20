@@ -49,7 +49,9 @@ export function startProgram(file: string, args: string[], opts: RunOptions): Ru
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env },
       shell: false,
-      windowsHide: true
+      windowsHide: true,
+      // macOS/Linux: its own process group, so killTree can kill the programs it started too (zsh -c → npm → node).
+      detached: process.platform !== 'win32'
     })
   } catch (err) {
     return { pid: undefined, done: Promise.resolve(failed(started, err)), cancel: () => {}, onOutput: () => {} }
@@ -145,9 +147,13 @@ function killTree(pid: number | undefined): void {
     spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }).on('error', () => {})
   } else {
     try {
-      process.kill(pid, 'SIGKILL')
+      process.kill(-pid, 'SIGKILL') // the whole group (started detached, see startProgram)
     } catch {
-      // already gone
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // already gone
+      }
     }
   }
 }

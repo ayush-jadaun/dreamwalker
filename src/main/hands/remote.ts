@@ -9,7 +9,8 @@ import type { PhoneBridge } from '../phoneBridge'
 import { resolveInside } from './files'
 import { screenJpeg, windowJpeg } from './screen'
 import type { Tool } from './tool'
-import { isWindows, NOT_WINDOWS } from './windows'
+import { isWindows } from './windows'
+import { isMac, macLock, NOT_SUPPORTED } from './mac'
 
 const fail = (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) })
 const mb = (n: number): string => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
@@ -82,13 +83,22 @@ export function remoteTools(bridge: () => PhoneBridge | undefined, terminalShot?
 
   const lockPc: Tool = {
     name: 'lock_pc',
-    description: 'Lock the laptop (the Windows lock screen, like Win+L). Nothing is closed and no work is lost.',
+    description: isMac
+      ? 'Lock the Mac (the lock screen, like Ctrl+Cmd+Q). Nothing is closed and no work is lost.'
+      : 'Lock the laptop (the Windows lock screen, like Win+L). Nothing is closed and no work is lost.',
     parameters: { type: 'object', properties: {} },
     risk: 'low',
     effect: 'write',
     describe: () => 'Lock the laptop',
     async run() {
-      if (!isWindows) return { ok: false, error: NOT_WINDOWS }
+      if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
+      if (isMac) {
+        try {
+          return { ok: true, locked: true, note: await macLock() }
+        } catch (err) {
+          return fail(err)
+        }
+      }
       spawn('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
       return { ok: true, locked: true, note: 'Asked Windows to lock. Orbi keeps running behind the lock screen.' }
     }
