@@ -42,8 +42,11 @@ Azure has no resume handle: every drop gives a **new, blank** session. What the 
 
 1. **Our own copy of the conversation.** It keeps short lines: what the user said (transcripts, typed
    text), what Orbi said (cut-off replies marked as such), and "you called tool X" / "X done/failed".
-   A new session gets the instructions + this record (newest ~4000 characters), labelled as a record, not
-   instructions, and "tools listed as called already ran: never call them again".
+   A new session gets the instructions + this record, labelled as a record, not instructions, and "tools
+   listed as called already ran: never call them again". The record is a **running summary** of the whole
+   conversation (`gpt-5.4-mini`, updated in the background at quiet moments once ~1200 new characters
+   piled up, 8 s time-out) + the latest lines word for word (at least 6, and every line the summary
+   doesn't cover yet). No summary yet, or it failed: the raw newest ~4000 characters, as before.
 2. **The outbox, same semantics.** A message counts as delivered once a response that started after it
    completes. Until then it stays in the outbox and is replayed into the new session. Same rule as on
    Gemini: if the answer had started, the question is held back and `index.ts` sends "continue from …".
@@ -64,7 +67,8 @@ the result after: reconnected in ~0.5 s, the new session answered "It's 14:05, o
 - The new session gets a text summary, not the real conversation: no audio, no tone, and tool results
   are only "done/failed" (their content is in what Orbi said about them, not the raw data: putting raw
   web/file text into the instructions would give injected text more authority).
-- Only the newest ~4000 characters survive a drop. Gemini restores the whole session (for ~2 hours).
+- A drop keeps a ~120-word summary + the latest lines, not the conversation itself. Gemini restores the
+  whole session (for ~2 hours).
 - An app restart starts a blank conversation (the memory note still applies); Gemini resumes the last
   session from its saved handle.
 - A reply that died before any of it was transcribed is re-asked, not continued.
@@ -72,6 +76,28 @@ the result after: reconnected in ~0.5 s, the new session answered "It's 14:05, o
   sees speech a little later than with Gemini.
 - No "proactive audio": Gemini could decide not to answer room chatter; on Azure only the instruction
   ("stay silent for anything else") does that.
+
+## Trimming the live context
+
+Azure keeps every item (audio, text, calls, outputs, screenshots) and bills every response on all of
+them; it only truncates once the context is full. Prompt caching makes old items cheap (cached audio is
+~1/80 of the price), but deleting an item re-bills everything after it once, uncached. So the link
+(`planTrim`, run when a response completes) trims rarely and in one chunk:
+
+- It tracks the items on the session (`conversation.item.added` / `.done`) with an estimated size: text
+  ~4 characters a token, user audio ~10 tokens/s, Orbi's ~20 tokens/s (from transcripts), a screenshot ~1000.
+- Screenshots older than the newest one are always deleted (`conversation.item.delete`): they sit near
+  the end, so this is cheap, and a stale screen only misleads.
+- Over ~12k estimated tokens it deletes bulky tool outputs (>400 tokens), then the oldest items, down to
+  ~6k. A call and its output go together; a call still waiting for its result, and the newest 6 items,
+  are never deleted. A delete error ("item already gone") is ignored.
+- Backstop: `truncation: { type: 'retention_ratio', retention_ratio: 0.5 }`, so if the context does fill,
+  Azure drops half at once instead of a little every turn (which would bust the cache every turn).
+  Tested: Azure accepts `token_limits.post_instructions` too, but did not enforce it (600 set, context
+  grew to 1566 with nothing dropped), so the budget is ours.
+
+Measured on the real service: the old screenshot was deleted after the response that followed the newer
+one (`conversation.item.deleted` came back), and the session accepted the truncation setting.
 
 ## Web search
 
