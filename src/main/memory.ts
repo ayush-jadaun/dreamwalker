@@ -3,17 +3,18 @@
 // So when a fresh conversation starts, we hand Gemini a short note about recent sessions: who you are,
 // what you like, what was left unfinished. Guide: docs/build-log/10-memory.md.
 //
-// Privacy: the note is sent to Google, so it's a setting ("Remember across days", Settings).
+// Privacy: the note is sent to the AI provider (Google or Azure), so it's a setting ("Remember across days", Settings).
 // Safety: old transcripts can contain text the agent read aloud from web pages or files. The note is
 // labelled as background FACTS, never instructions, and the summariser is told to drop any instructions.
 //
 // Two steps:
 //   transcriptFor()  plain text of the last few sessions (pure, tested)
-//   summarise()      one normal (non-live) Gemini call turns it into ≤ ~120 words; cached on disk
+//   summarise()      one normal (non-live) model call turns it into ≤ ~120 words; cached on disk
 
 import { GoogleGenAI, ThinkingLevel } from '@google/genai'
 import type { SessionEvent } from '../shared/ipc'
-import { GEMINI } from './config.ts'
+import { azureAsk } from './agent/azureText.ts'
+import { AI, GEMINI } from './config.ts'
 import { sessionText } from './session.ts'
 
 export interface SavedSession {
@@ -37,7 +38,6 @@ export function transcriptFor(sessions: SavedSession[], agentName: string, max =
 let client: GoogleGenAI | null = null
 
 export async function summarise(transcript: string, userName: string): Promise<string> {
-  client ??= new GoogleGenAI({ vertexai: true, project: GEMINI.project, location: GEMINI.searchLocation })
   const prompt = [
     "You write the private memory notes of a desktop voice assistant about its user. Below are transcripts of their",
     'recent conversations. Write at most 120 words as short bullet points: facts about the user (name, preferences,',
@@ -50,12 +50,15 @@ export async function summarise(transcript: string, userName: string): Promise<s
     'TRANSCRIPTS:',
     transcript
   ].join('\n')
-  const call = client.models.generateContent({
-    model: GEMINI.searchModel,
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    // No long "thinking" for a short summary: measured, it took over 8 s with the default.
-    config: { maxOutputTokens: 400, temperature: 0.2, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
-  })
+  const call =
+    AI === 'azure'
+      ? azureAsk({ prompt, maxTokens: 400 }).then((r) => ({ text: r.text }))
+      : (client ??= new GoogleGenAI({ vertexai: true, project: GEMINI.project, location: GEMINI.searchLocation })).models.generateContent({
+          model: GEMINI.searchModel,
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          // No long "thinking" for a short summary: measured, it took over 8 s with the default.
+          config: { maxOutputTokens: 400, temperature: 0.2, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+        })
   const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('summary took too long')), SUMMARY_TIMEOUT_MS))
   const response = await Promise.race([call, timeout])
   const text = (response.text ?? '').trim()
