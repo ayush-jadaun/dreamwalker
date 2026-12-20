@@ -11,7 +11,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, resolve } from 'node:path'
-import type { CanUseTool, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { inProcessJob, type JobContext } from '../agent/job.ts'
 import type { TaskManager } from '../tasks/tasks.ts'
 import { matchScore } from './fuzzy.ts'
@@ -36,6 +36,44 @@ interface ProjectState {
   sessionId?: string
   lastReply?: string
   taskId?: number // set while Claude is working on it
+  live?: Live // the open Claude session while it works: more messages can go in
+}
+
+// A running Claude session takes more messages while it works, like typing in Claude Code while it's busy:
+// 'next' waits for Claude's current step (queued), 'now' interrupts it and goes first.
+interface Live {
+  send(text: string, when: 'next' | 'now'): Promise<void>
+}
+
+/** Messages for Claude as a stream that stays open until close(). */
+export function inbox(): { stream: AsyncIterable<SDKUserMessage>; push(text: string, priority: 'next' | 'now'): void; close(): void } {
+  const queue: SDKUserMessage[] = []
+  let wake: (() => void) | null = null
+  let closed = false
+  const poke = (): void => {
+    wake?.()
+    wake = null
+  }
+  return {
+    stream: {
+      async *[Symbol.asyncIterator]() {
+        for (;;) {
+          while (queue.length) yield queue.shift()!
+          if (closed) return
+          await new Promise<void>((r) => (wake = r))
+        }
+      }
+    },
+    push(text, priority) {
+      if (closed) throw new Error('This Claude session has ended.')
+      queue.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, priority })
+      poke()
+    },
+    close() {
+      closed = true
+      poke()
+    }
+  }
 }
 
 const oneLine = (s: string, max = 160): string => s.replace(/\s+/g, ' ').trim().slice(0, max)
@@ -132,6 +170,13 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
     const poll = setInterval(() => j.cancelled() && abort.abort(), 500)
     const write = deps.log?.(dir) ?? ((): void => {})
     write(`\n${cyan('▶ You (via Orbi):')} ${message}\n`)
+    const box = inbox()
+    box.push(message, 'next')
+    // Done = Claude says it's idle (every queued message answered). Older CLIs may not say it: then a quiet
+    // few seconds after a result. ponytail: the timer is a guess; drop it once session_state_changed is certain.
+    let sawState = false
+    let interrupted = false // a 'now' message stopped the current step: its error result is expected
+    let quiet: ReturnType<typeof setTimeout> | undefined
 
     const canUseTool: CanUseTool = async (tool, input): Promise<PermissionResult> => {
       // Claude's multiple-choice questions need a screen; have it ask in words, answered with the next message.
@@ -147,17 +192,34 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
 
     try {
       const q = query({
-        prompt: message,
+        prompt: box.stream,
         options: {
           cwd: dir,
           resume: s.sessionId,
           abortController: abort,
           canUseTool,
-          permissionMode: 'default', // the user's allow rules still apply; everything else asks through canUseTool
+          // No permissionMode: the user's own Claude Code settings decide (their allow rules and defaultMode, e.g.
+          // auto). Only what Claude Code itself would stop and ask about comes to Orbi's confirmation.
+          env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }, // 'idle' = every queued message answered
           settingSources: ['user', 'project', 'local'] // the same Claude Code as the terminal: settings, CLAUDE.md
         }
       })
+      s.live = {
+        async send(text, when) {
+          write(`\n${cyan(when === 'now' ? '▶ You (now, interrupting):' : '▶ You (queued):')} ${text}\n`)
+          if (when === 'now') {
+            interrupted = true
+            await q.interrupt().catch(() => undefined)
+          }
+          box.push(text, when)
+        }
+      }
       for await (const m of q as AsyncIterable<SDKMessage>) {
+        clearTimeout(quiet)
+        if (m.type === 'system' && m.subtype === 'session_state_changed') {
+          sawState = true
+          if (m.state === 'idle') box.close()
+        }
         if ('session_id' in m && typeof m.session_id === 'string' && m.session_id !== s.sessionId) {
           s.sessionId = m.session_id
           save()
@@ -180,9 +242,13 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
           }
         } else if (m.type === 'result') {
           write(dim(`── ${m.subtype === 'success' ? 'done' : m.subtype} ──`) + '\n')
+          if (!sawState) quiet = setTimeout(() => box.close(), 4000)
           if (m.subtype === 'success' && !m.is_error) {
             s.lastReply = m.result
             j.say(`Claude: ${oneLine(m.result)}`)
+          } else if (interrupted && !j.cancelled()) {
+            interrupted = false
+            write(dim('(interrupted)') + '\n') // the session goes on with the new message
           } else {
             const why = 'errors' in m && m.errors.length ? m.errors.join('; ') : m.subtype
             s.lastReply = `(failed: ${why})`
@@ -191,6 +257,9 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
         }
       }
     } finally {
+      clearTimeout(quiet)
+      box.close()
+      s.live = undefined
       clearInterval(poll)
     }
   }
@@ -200,7 +269,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
     description:
       "Work with the user's Claude Code (an AI coding agent) in one of their code projects. With `message`, it sends " +
       'that message to Claude Code in that project folder and Claude works on it in the BACKGROUND (it can read, ' +
-      'edit and run code; every action it wants to take asks the user first). The chat continues across messages ' +
+      'edit and run code, under the user\'s own Claude Code permission settings; anything Claude Code would ask about asks the user). While Claude is still working, a new message is queued (or with when: "now", interrupts it). The chat continues across messages ' +
       '(new_session: true starts fresh). You are told when it finishes. WITHOUT `message` it returns what Claude ' +
       'last said in that project and whether it is still working; use it to read Claude\'s full reply to the user. ' +
       'Pass the user\'s request to Claude in their own words. To stop Claude, cancel its task.',
@@ -209,7 +278,8 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
       properties: {
         project: { type: 'string', description: 'The project folder name (e.g. "dreamwalker", "flabs-backend") or its full path' },
         message: { type: 'string', description: 'What to tell Claude Code. Leave out to read its last reply.' },
-        new_session: { type: 'boolean', description: 'true = start a new Claude chat instead of continuing the last one' }
+        new_session: { type: 'boolean', description: 'true = start a new Claude chat instead of continuing the last one' },
+        when: { type: 'string', enum: ['next', 'now'], description: 'Only while Claude is still working: next (default) = queue the message for when its current step is done; now = interrupt it and send this first ("stop, do X instead")' }
       },
       required: ['project']
     },
@@ -240,7 +310,16 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
           lastReply: s.lastReply ?? (s.sessionId ? '(nothing since Orbi started; the chat can still be continued)' : '(no chat yet)')
         }
       }
-      if (running(s)) return { ok: false, error: `Claude is still working in ${basename(dir)} (task #${s.taskId}). Wait for it, or cancel that task first.` }
+      if (running(s)) {
+        if (!s.live) return { ok: false, error: `Claude is still starting in ${basename(dir)}. Try again in a moment.` }
+        const when = args.when === 'now' ? 'now' : 'next'
+        try {
+          await s.live.send(message, when)
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+        return { ok: true, taskId: s.taskId, project: dir, [when === 'now' ? 'interrupted' : 'queued']: true, note: when === 'now' ? 'Claude stopped what it was doing and is reading this message now.' : 'Claude is busy; this message is queued and it reads it as soon as its current step is done.' }
+      }
       if (args.new_session === true) {
         s.sessionId = undefined
         save()
