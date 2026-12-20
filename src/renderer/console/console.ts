@@ -53,6 +53,7 @@ function select(id: number): void {
   const v = views.get(id)
   if (!v) return void (wanted = id)
   current = id
+  api.selected(id)
   for (const o of views.values()) o.pane.hidden = o !== v
   if (!v.opened) {
     v.term.open(v.pane)

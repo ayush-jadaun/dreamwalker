@@ -31,6 +31,7 @@ export class Terminals {
   private nextId = 1
   private win: BrowserWindow | null = null
   private ready = false
+  private shown: number | null = null // the tab on screen in the window
 
   constructor(private background: () => string) {
     const fromWin = (e: Electron.IpcMainEvent): boolean => !!this.win && !this.win.isDestroyed() && e.sender.id === this.win.webContents.id
@@ -52,6 +53,9 @@ export class Terminals {
       if (!s || !Number.isFinite(c) || !Number.isFinite(r)) return
       s.screen.resize(c, r)
       if (s.pty && s.alive) s.pty.resize(c, r)
+    })
+    ipcMain.on(IPC.consoleSelected, (e, id: unknown) => {
+      if (fromWin(e) && this.sessions.has(Number(id))) this.shown = Number(id)
     })
     ipcMain.on(IPC.consoleClose, (e, id: unknown) => {
       if (fromWin(e)) this.close(Number(id))
@@ -156,12 +160,28 @@ export class Terminals {
     return { left: r.x, top: r.y, width: r.width, height: r.height }
   }
 
-  /** Keys from the phone's live view, into the newest running shell. */
+  /** Keys from the phone's live view, into the shell on screen (else the newest running one). */
   typeIntoShell(data: string): boolean {
-    // ponytail: the newest shell, not the tab shown; track the window's selection if people mix tabs
-    const s = [...this.sessions.values()].filter((x) => x.kind === 'shell' && x.alive).pop()
+    const on = this.sessions.get(this.shown ?? -1)
+    const s = on?.kind === 'shell' && on.alive ? on : [...this.sessions.values()].filter((x) => x.kind === 'shell' && x.alive).pop()
     if (!s?.pty) return false
     s.pty.write(data)
+    return true
+  }
+
+  /** A tap from the phone's live view (physical screen pixels), delivered to THIS window only: it can switch
+   *  tabs, place the cursor or select, but can never land on another window (like the confirmation dialog). */
+  tap(x: number, y: number, right: boolean): boolean {
+    const win = this.win
+    if (!win || win.isDestroyed() || !win.isVisible()) return false
+    const p = screen.screenToDipPoint({ x, y })
+    const c = win.getContentBounds()
+    const at = { x: Math.round(p.x - c.x), y: Math.round(p.y - c.y) }
+    if (at.x < 0 || at.y < 0 || at.x >= c.width || at.y >= c.height) return false
+    const button = right ? 'right' : 'left'
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...at })
+    win.webContents.sendInputEvent({ type: 'mouseDown', ...at, button, clickCount: 1 })
+    win.webContents.sendInputEvent({ type: 'mouseUp', ...at, button, clickCount: 1 })
     return true
   }
 

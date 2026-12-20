@@ -24,7 +24,7 @@ export function screenShareHooks(o: {
   ledger: () => Ledger | null
   onStop: () => void // the badge's Stop
   /** Orbi's Terminal window: where it is, and typing into its shell (our own windows refuse pcinput). */
-  terminal?: { rect(): Rect; type(data: string): boolean }
+  terminal?: { rect(): Rect; type(data: string): boolean; tap(x: number, y: number, right: boolean): boolean }
 }): LiveScreenHooks {
   let map: ShotMap | null = null // the latest frame's mapping
   // What the phone follows: the whole screen, one app's window (by its title), or the Terminal window.
@@ -51,7 +51,7 @@ export function screenShareHooks(o: {
         if (!o.terminal) throw new Error('The Terminal window is not available.')
         o.terminal.rect() // shows it
         follow = { kind: 'terminal' }
-        return 'Live: Terminal (typing goes into the shell)'
+        return 'Live: Terminal (tap a tab or the text; typing goes into the shell shown)'
       }
       const title = await resolveWindowTitle(window)
       if (typeof title !== 'string') throw new Error(title.error)
@@ -78,6 +78,9 @@ export function screenShareHooks(o: {
     if (i.op === 'click') {
       if (!map) return { ok: false, error: 'no frame yet' }
       const p = fractionToPhysical(map, i.x, i.y)
+      if (follow.kind === 'terminal' && o.terminal) {
+        return o.terminal.tap(p.x, p.y, i.right) ? { ok: true, at: p, into: 'terminal' } : { ok: false, error: 'that point is outside the Terminal window' }
+      }
       const { clicked } = await clickAt(p.x, p.y, i.right, 1)
       return clicked ? { ok: true, at: p } : { ok: false, error: "that point is on Dreamwalker's own window" }
     }

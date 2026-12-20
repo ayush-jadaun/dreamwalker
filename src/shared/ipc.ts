@@ -70,6 +70,7 @@ export const IPC = {
   consoleInput: 'console:input', // terminal window → main: keys typed into a shell tab
   consoleResize: 'console:resize', // terminal window → main: a tab's size in characters
   consoleClose: 'console:close', // terminal window → main: close a tab
+  consoleSelected: 'console:selected', // terminal window → main: the tab now shown
   consoleTabs: 'console:tabs', // main → terminal window: the list of tabs
   consoleData: 'console:data', // main → terminal window: output for one tab
   consoleSelect: 'console:select', // main → terminal window: switch to this tab
@@ -221,6 +222,7 @@ export interface ConsoleApi {
   input(id: number, data: string): void
   resize(id: number, cols: number, rows: number): void
   close(id: number): void
+  selected(id: number): void
   onTabs(callback: (tabs: ConsoleTab[]) => void): () => void
   onData(callback: (id: number, data: string) => void): () => void
   onSelect(callback: (id: number) => void): () => void
