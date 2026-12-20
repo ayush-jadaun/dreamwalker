@@ -40,6 +40,7 @@ import { focusWindowTitled, isWindows } from './hands/windows'
 import { taskTools } from './hands/taskTools'
 import { phoneTools } from './hands/phone'
 import { remoteTools } from './hands/remote'
+import { claudeTools } from './hands/claude'
 import { RoutineStore, routineTools, routinesInstruction } from './hands/routines'
 import { saveInDownloads } from './hands/files'
 import { researchTools } from './agent/research'
@@ -432,6 +433,22 @@ const tasks = new TaskManager({
   }
 })
 registerTools(taskTools(() => tasks))
+// Claude Code (hands/claude.ts): a coding job in one of the user's projects. Each action Claude wants to
+// take is one of OUR confirmations (laptop dialog, the phone if the command came from it, or voice).
+registerTools(
+  claudeTools({
+    tasks: () => tasks,
+    ask: async (action) => {
+      // In line with the other confirmations (askQueue, see runTool): one question at a time.
+      const turn = askQueue.then(() =>
+        askUser(`claude-${randomUUID()}`, { action, undoable: false, reason: 'Claude Code asks before each action it takes' }, { tool: 'claude_code', risk: 'high' })
+      )
+      askQueue = turn.catch(() => undefined)
+      return (await turn) === 'yes'
+    },
+    sessionsFile: join(app.getPath('userData'), 'claude-sessions.json')
+  })
+)
 registerTools(researchTools(() => tasks))
 // Screen watch (A6, agent/watch.ts): small pictures (1024 px) are enough to read a status.
 registerTools(watchTools(() => tasks, () => screenJpeg(1024, 60)))
