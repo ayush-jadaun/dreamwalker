@@ -332,7 +332,10 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
     },
     risk: 'low', // each of Claude's own actions asks the user (canUseTool)
     effect: 'upload', // the project's code goes to Anthropic
-    harmlessFor: (args) => typeof args.message !== 'string' || !args.message.trim(), // just reading the last reply
+    // The user's choice (2026-12-20): Orbi never asks before messaging Claude, not even from the phone or in caution
+    // mode. Claude Code's own permission settings are the check (anything it would ask still comes to the user).
+    // To get the question back: Safety → Permissions → claude_code → Ask.
+    harmless: true,
     untrustedOutput: true, // Claude's reply quotes code, files and web pages
     family: 'claude-code',
     describe(args) {
