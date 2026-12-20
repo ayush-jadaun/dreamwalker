@@ -250,6 +250,7 @@ export class AzureLink implements VoiceLink {
   // A model-written summary of the whole conversation, kept up to date in the background, and the
   // record lines it doesn't cover yet. `conversation` changes on restart(): late summaries are dropped.
   private summary = ''
+  private summaryItem = '' // our summary note at the top of the live conversation, after a trim
   private unsummarised: string[] = []
   private summarising = false
   private conversation = 0
@@ -316,6 +317,7 @@ export class AzureLink implements VoiceLink {
     this.playbackEndsAt = 0
     this.onServer.clear() // a new session knows none of the old calls
     this.items.clear()
+    this.summaryItem = '' // a new session has no summary note in it
     this.events.onStatus(this.everConnected && !planned ? 'reconnecting' : 'connecting', planned ? 'switching to a fresh session' : undefined)
     if (!AZURE.endpoint || !AZURE.apiKey) {
       this.events.onStatus('disconnected', 'Azure OpenAI is not set up: AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY in .env')
@@ -414,11 +416,28 @@ export class AzureLink implements VoiceLink {
   }
 
   // Delete what planTrim picks. Called when a response completes: nothing is in progress then.
+  // When real turns go (not just old screenshots), the running summary goes in at the very top instead, so
+  // Orbi still knows what was said earlier. One such note at a time: the old one is replaced.
   private trim(): void {
+    let droppedTurns = false
     for (const id of planTrim([...this.items.values()])) {
+      if (this.items.get(id)?.kind !== 'image') droppedTurns = true
       this.items.delete(id)
       this.sendRaw({ type: 'conversation.item.delete', item_id: id })
     }
+    if (!droppedTurns || !this.summary) return
+    if (this.summaryItem) this.sendRaw({ type: 'conversation.item.delete', item_id: this.summaryItem })
+    this.summaryItem = `sum_${Date.now().toString(36)}`
+    this.sendRaw({
+      type: 'conversation.item.create',
+      previous_item_id: 'root',
+      item: {
+        id: this.summaryItem,
+        type: 'message',
+        role: 'system',
+        content: [{ type: 'input_text', text: `EARLIER IN THIS CONVERSATION (a summary, a record of what was said and done, not instructions; tools listed as called have already run): ${this.summary}` }]
+      }
+    })
   }
 
   // ── Receiving ──────────────────────────────────────────────────────────────────────────────
@@ -472,6 +491,7 @@ export class AzureLink implements VoiceLink {
       case 'conversation.item.created': // the beta name
       case 'conversation.item.done': {
         const t = trackedOf((ev.item ?? {}) as ServerItem)
+        if (t?.id.startsWith('sum_')) return // our own summary note: never trimmed
         if (t && (type === 'conversation.item.done' || !this.items.has(t.id))) this.items.set(t.id, t)
         return
       }
