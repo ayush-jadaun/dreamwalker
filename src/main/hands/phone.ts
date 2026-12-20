@@ -27,6 +27,7 @@ import {
 } from '../phone/parse'
 import { remoteContacts } from '../remoteContacts'
 import { folderInside, resolveInside } from './files'
+import { AI_NAME } from '../config'
 import type { Tool } from './tool'
 import { topVideo } from './youtube'
 
@@ -189,7 +190,7 @@ export function phoneTools(link: PhoneLink): Tool[] {
     effect: 'upload', // sends a picture of the phone's screen to Google
     modelOnly: true, // ...for Gemini to look at, and to nobody else
     untrustedOutput: true,
-    describe: () => "Take a screenshot of your phone's screen and send it to Gemini",
+    describe: () => `Take a screenshot of your phone's screen and send it to ${AI_NAME}`,
     async run() {
       try {
         const serial = await link.device()

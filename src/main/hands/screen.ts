@@ -12,6 +12,7 @@
 
 import { BrowserWindow, desktopCapturer, screen } from 'electron'
 import { findWindow } from './system'
+import { AI_NAME } from '../config'
 import type { Tool } from './tool'
 import { NOT_WINDOWS, captureWindow, isWindows } from './windows'
 import { parseRect, windowRect } from './pcinput'
@@ -172,8 +173,8 @@ export const takeScreenshot: Tool = {
   untrustedOutput: true,
   describe: (args) =>
     typeof args.window === 'string' && args.window.trim()
-      ? `Take a screenshot of the "${args.window.trim()}" window and send it to Gemini`
-      : 'Take a screenshot of the main screen and send it to Gemini',
+      ? `Take a screenshot of the "${args.window.trim()}" window and send it to ${AI_NAME}`
+      : `Take a screenshot of the main screen and send it to ${AI_NAME}`,
   async run(args) {
     const query = typeof args.window === 'string' ? args.window.trim() : ''
     return query ? oneWindow(query) : wholeScreen()
