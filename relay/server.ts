@@ -23,6 +23,8 @@ const MAX_ROOMS = 500
 const FILE_TTL_MS = 30 * 60_000
 const HISTORY_MS = 30 * 60_000 // a phone that opens later still sees the last half hour (not audio)
 const PING_MS = 15_000
+const MAX_FRAME = 2 * 1024 * 1024 // one live-view JPEG (~1000 px wide): ~100 KB
+const FRAME_TTL_MS = 5_000 // an older frame is a stopped view: never shown
 
 interface StoredFile {
   name: string
@@ -37,9 +39,11 @@ interface Room {
   files: Map<string, StoredFile>
   history: { at: number; seq: number; json: string }[]
   touched: number
+  frame?: { buf: Buffer; n: number; at: number } | null // the live screen view: the newest frame only
 }
 
 const rooms = new Map<string, Room>()
+let frameSeq = 0
 let seq = 0 // event ids, so a phone that reconnects only gets what it missed (EventSource's Last-Event-ID)
 const roomId = (token: string): string => createHash('sha256').update(token).digest('hex')
 
@@ -183,6 +187,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     openStream(req, res, () => {
       if (r.laptop !== res) return
       r.laptop = null
+      r.frame = null
       toPhones(r, { type: 'laptop', online: false })
     })
     sse(res, { type: 'hello', phones: r.phones.size })
@@ -214,6 +219,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return json(res, 200, { ok: true })
   }
 
+  // The live screen view: each frame REPLACES the last (memory only, never history), and the phone fetches
+  // the newest it hasn't seen (GET /frame?after=n; 204 = nothing new). No queue, so no backlog.
+  if (path === '/laptop/frame' && req.method === 'PUT') {
+    if (!r.laptop) return json(res, 409, { ok: false, error: 'Only a connected laptop can send its screen.' })
+    r.frame = { buf: await readBody(req, MAX_FRAME), n: ++frameSeq, at: Date.now() }
+    return json(res, 200, { ok: true })
+  }
+  if (path === '/frame' && req.method === 'GET') {
+    const f = r.frame
+    if (f && Date.now() - f.at > FRAME_TTL_MS) r.frame = null
+    if (!f || !r.frame || f.n <= (Number(url.searchParams.get('after')) || 0)) return void res.writeHead(204, { 'cache-control': 'no-store' }).end()
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': String(f.buf.length), 'cache-control': 'no-store', 'x-frame': String(f.n) })
+    return void res.end(f.buf)
+  }
+
   // ── The phone's side ──
   // "Is my code right?" A code no laptop has used for minutes (the relay was up all along) is likely an old one.
   if (path === '/ping' && req.method === 'GET') {
@@ -241,7 +261,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     })
     return void res.end(f.buf)
   }
-  if (req.method === 'POST' && ['/command', '/confirm-reply', '/register-key', '/contacts', '/stop'].includes(path)) {
+  if (req.method === 'POST' && ['/command', '/confirm-reply', '/register-key', '/contacts', '/stop', '/screen'].includes(path)) {
     const body = await readJson(req)
     if (!r.laptop) return json(res, 503, { ok: false, error: 'Your laptop is offline (asleep, no internet, or Orbi is closed).' })
     toLaptop(r, { type: path.slice(1), body })
@@ -297,6 +317,7 @@ setInterval(() => {
   const now = Date.now()
   for (const [id, r] of rooms) {
     for (const [k, f] of r.files) if (now - f.at > FILE_TTL_MS) r.files.delete(k)
+    if (r.frame && now - r.frame.at > FRAME_TTL_MS) r.frame = null
     if (!r.laptop && r.phones.size === 0 && now - r.touched > 6 * 3600_000) rooms.delete(id)
   }
   for (const [ip, m] of misses) if (now - m.since > 60_000) misses.delete(ip)

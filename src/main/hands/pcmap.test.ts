@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { isRiskyName, matchElements, parseElements, toPhysical, type ShotMap } from './pcmap.ts'
+import { fractionToPhysical, isRiskyName, matchElements, parseElements, toPhysical, type ShotMap } from './pcmap.ts'
 
 describe('PC control helpers', () => {
   // A 2562 × 1602 physical screen sent as a 1280-wide picture.
@@ -16,6 +16,17 @@ describe('PC control helpers', () => {
   it('refuses points outside the picture', () => {
     assert.throws(() => toPhysical(screen, 1500, 10), /outside the last screenshot/)
     assert.throws(() => toPhysical(screen, -1, 10), /outside/)
+  })
+
+  it("maps a tap on the phone's live view (fractions of the picture) to the real screen pixel", () => {
+    // 2562 px physical, sent 1000 wide: the middle is the middle, the far corner stays on screen.
+    const live: ShotMap = { what: 'live view', left: 0, top: 0, scale: 1000 / 2562, width: 1000, height: 625 }
+    assert.deepEqual(fractionToPhysical(live, 0.5, 0.5), { x: 1281, y: 801 })
+    assert.deepEqual(fractionToPhysical(live, 0, 0), { x: 0, y: 0 })
+    const far = fractionToPhysical(live, 1, 1)
+    assert.ok(far.x < 2562 && far.x > 2555 && far.y < 1602 && far.y > 1595)
+    assert.deepEqual(fractionToPhysical({ ...live, left: -1920 }, 0, 0), { x: -1920, y: 0 }) // a screen left of the main one
+    for (const bad of [[-0.1, 0.5], [0.5, 1.2], [NaN, 0.5]]) assert.throws(() => fractionToPhysical(live, bad[0], bad[1]), /outside the picture/)
   })
 
   it('knows which buttons must always ask', () => {

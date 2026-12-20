@@ -31,6 +31,13 @@ export function toPhysical(map: ShotMap, x: number, y: number): { x: number; y: 
   return { x: Math.round(map.left + x / map.scale), y: Math.round(map.top + y / map.scale) }
 }
 
+// The phone's live screen view sends a tap as a fraction of its picture (0..1 across, 0..1 down), so the
+// phone never needs the picture's size. Same mapping as a screenshot point; the far edge stays on screen.
+export function fractionToPhysical(map: ShotMap, fx: number, fy: number): { x: number; y: number } {
+  if (!(fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1)) throw new Error('The tap is outside the picture.')
+  return toPhysical(map, Math.min(fx * map.width, map.width - 1), Math.min(fy * map.height, map.height - 1))
+}
+
 // Buttons whose click can't be taken back, or sends/spends something: ALWAYS asked, even inside a task
 // the user already approved, with the button's name in the question.
 const RISKY = /\b(delete|remove|send|pay|payment|buy|purchase|order|checkout|check out|submit|confirm|uninstall|format|erase|reset|sign out|log ?out|logout|transfer|withdraw|publish|post|tweet|share|discard|shut ?down|restart|empty (recycle bin|trash)|accept|agree|install)\b/i

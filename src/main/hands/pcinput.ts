@@ -104,6 +104,7 @@ public static class DwInput {
   }
   public static void SelectAll() { Send(Key(0x11, 0, 0)); Send(Key(0x41, 0, 0)); Send(Key(0x41, 0, 2)); Send(Key(0x11, 0, 2)); }
   public static void Enter() { Send(Key(0x0D, 0, 0)); Send(Key(0x0D, 0, 2)); }
+  public static void Tap(ushort vk) { Send(Key(vk, 0, 0)); Send(Key(vk, 0, 2)); }
 
   // The control under a point: "Button|Install".
   public static string NameAt(int x, int y) {
@@ -348,6 +349,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'what'     { $r.what = [DwInput]::NameAt([int]$q.x, [int]$q.y); $r.ours = ([DwInput]::PidAt([int]$q.x, [int]$q.y) -eq $self) }
       'click'    { if ([DwInput]::PidAt([int]$q.x, [int]$q.y) -eq $self) { $r.clicked = $false } else { [DwInput]::Click([int]$q.x, [int]$q.y, [bool]$q.right, [int]$q.count); $r.clicked = $true } }
       'scroll'   { if ([DwInput]::PidAt([int]$q.x, [int]$q.y) -eq $self) { $r.scrolled = $false } else { [DwInput]::Scroll([int]$q.x, [int]$q.y, [int]$q.n); $r.scrolled = $true } }
+      'key'      { if ([DwInput]::ForegroundPid() -eq $self) { $r.pressed = $false } else { [DwInput]::Tap([uint16]$q.vk); $r.pressed = $true } }
       'type'     { if ([DwInput]::ForegroundPid() -eq $self) { $r.typed = $false } else { [DwInput]::Type([string]$q.text); if ($q.enter) { [DwInput]::Enter() }; $r.typed = $true } }
       default    { $r.error = 'unknown op' }
     }
@@ -495,6 +497,12 @@ export async function scrollAt(x: number, y: number, notches: number): Promise<{
 // Type into whatever has the keyboard focus. Refuses if that's Dreamwalker.
 export async function typeText(text: string, enter: boolean): Promise<{ typed: boolean }> {
   return { typed: (await host.request('type', { text, enter }, 60_000)).typed === true }
+}
+
+// Tap one key (Enter, Backspace, Esc, Tab: the phone's live view) in the window in front. Refuses if that's Dreamwalker.
+const TAP_KEYS = { enter: 0x0d, backspace: 0x08, escape: 0x1b, tab: 0x09 } as const
+export async function tapKey(key: keyof typeof TAP_KEYS): Promise<{ pressed: boolean }> {
+  return { pressed: (await host.request('key', { vk: TAP_KEYS[key] })).pressed === true }
 }
 
 export async function windowRect(title: string): Promise<{ rect: string }> {

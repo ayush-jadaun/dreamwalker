@@ -32,6 +32,7 @@ import { Confirmer, type Answer, type ConfirmRequest } from './gatekeeper/confir
 import { ConfirmWindow } from './gatekeeper/confirmWindow'
 import { startPhoneBridge, type PhoneBridge, type RemoteStatus } from './phoneBridge'
 import { setRemoteContacts } from './remoteContacts'
+import { screenShareHooks } from './screenShare'
 import { coveredByGrant, decide } from './gatekeeper/gatekeeper'
 import { allTools, findTool, registerTools, toolDeclarations } from './hands'
 import { ledgerTools } from './hands/ledgerTools'
@@ -1021,6 +1022,22 @@ function setRemote(on: boolean): void {
       onCommand: remoteCommand,
       onStop: () => brain.stopNow(),
       onUpload: (name, data) => saveInDownloads(name, data),
+      // The phone's live screen view (liveScreen.ts, screenShare.ts): asked once per session through the
+      // normal confirmation (the laptop's dialog; also on the phone, like any risky phone request).
+      screen: screenShareHooks({
+        approve: async () => {
+          if (remote) remote.commandActive = true
+          const reply = await askUser(`screen-${randomUUID()}`, {
+            action: 'Let your phone see and control this screen',
+            undoable: false,
+            reason: 'your phone opened the live screen view',
+            note: 'It sees the screen a few times a second and can click and type until you press Stop (here or on the phone).'
+          }, { tool: 'phone_screen', risk: 'high' })
+          return reply === 'yes'
+        },
+        ledger: () => ledger,
+        onStop: () => remote?.stopScreen('Live view stopped on the laptop.')
+      }),
       onStatus: (status) => {
         if (remote !== bridge) return // a stopped bridge saying goodbye (always async, so `bridge` is set)
         remoteStatus = status
