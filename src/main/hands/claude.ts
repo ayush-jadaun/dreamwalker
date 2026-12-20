@@ -11,11 +11,11 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, resolve } from 'node:path'
-import type { CanUseTool, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, PermissionResult, SDKMessage, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { inProcessJob, type JobContext } from '../agent/job.ts'
 import type { TaskManager } from '../tasks/tasks.ts'
 import { matchScore } from './fuzzy.ts'
-import type { Tool } from './tool.ts'
+import type { Tool, ToolResult } from './tool.ts'
 
 export interface ClaudeDeps {
   tasks: () => TaskManager
@@ -37,12 +37,16 @@ interface ProjectState {
   lastReply?: string
   taskId?: number // set while Claude is working on it
   live?: Live // the open Claude session while it works: more messages can go in
+  listed?: SDKSessionInfo[] // the last /resume list shown, so "resume 2" means what the user saw
+  model?: string // /model: used from the next message on
 }
 
 // A running Claude session takes more messages while it works, like typing in Claude Code while it's busy:
 // 'next' waits for Claude's current step (queued), 'now' interrupts it and goes first.
 interface Live {
   send(text: string, when: 'next' | 'now'): Promise<void>
+  /** Like Esc in Claude Code: stop the current step, keep the chat. */
+  stop(): Promise<void>
 }
 
 /** Messages for Claude as a stream that stays open until close(). */
@@ -220,6 +224,15 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
     // Done = Claude says it's idle (every queued message answered). Older CLIs may not say it: then a quiet
     // few seconds after a result. ponytail: the timer is a guess; drop it once session_state_changed is certain.
     let sawState = false
+    // Done: close the input. After an interrupt the CLI may stay up even so (seen 2026-12-21), so it's ended
+    // after a moment; that abort is expected, not a failure.
+    let finishing = false
+    let endTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (): void => {
+      finishing = true
+      box.close()
+      endTimer ??= setTimeout(() => abort.abort(), 3000)
+    }
     let interrupted = false // a 'now' message stopped the current step: its error result is expected
     let quiet: ReturnType<typeof setTimeout> | undefined
 
@@ -241,6 +254,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
         options: {
           cwd: dir,
           resume: s.sessionId,
+          model: s.model,
           abortController: abort,
           canUseTool,
           // No permissionMode: the user's own Claude Code settings decide (their allow rules and defaultMode, e.g.
@@ -257,13 +271,19 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
             await q.interrupt().catch(() => undefined)
           }
           box.push(text, when)
+        },
+        async stop() {
+          write(amber('■ Stopped by you (the chat is kept)') + '\n')
+          j.say('Stopped by the user (like Esc); the chat is kept')
+          interrupted = true
+          await q.interrupt().catch(() => undefined)
         }
       }
       for await (const m of q as AsyncIterable<SDKMessage>) {
         clearTimeout(quiet)
         if (m.type === 'system' && m.subtype === 'session_state_changed') {
           sawState = true
-          if (m.state === 'idle') box.close()
+          if (m.state === 'idle') finish()
         }
         if ('session_id' in m && typeof m.session_id === 'string' && m.session_id !== s.sessionId) {
           s.sessionId = m.session_id
@@ -287,7 +307,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
           }
         } else if (m.type === 'result') {
           write(dim(`── ${m.subtype === 'success' ? 'done' : m.subtype} ──`) + '\n')
-          if (!sawState) quiet = setTimeout(() => box.close(), 4000)
+          if (!sawState) quiet = setTimeout(finish, 4000)
           if (m.subtype === 'success' && !m.is_error) {
             s.lastReply = m.result
             j.say(`Claude: ${oneLine(m.result, 1500)}`)
@@ -301,12 +321,66 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
           }
         }
       }
+    } catch (err) {
+      if (!finishing || j.cancelled()) throw err
     } finally {
       clearTimeout(quiet)
+      clearTimeout(endTimer)
       box.close()
       s.live = undefined
       clearInterval(poll)
     }
+  }
+
+  const when = (ms: number): string => new Date(ms).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+  const titleOf = (c: SDKSessionInfo): string => oneLine(c.customTitle || c.summary || c.firstPrompt || '(untitled)', 90)
+
+  // /resume without a choice: the project's chats (the terminal's too), newest first, shown in the Claude tab.
+  async function listChats(dir: string, s: ProjectState): Promise<ToolResult> {
+    const { listSessions } = await import('@anthropic-ai/claude-agent-sdk')
+    const list = (await listSessions({ dir, limit: 15, includeWorktrees: false })).filter((c) => !c.archived)
+    s.listed = list
+    const write = deps.log?.(dir)
+    write?.(`\n${cyan(`Chats in ${basename(dir)}`)} ${dim('(say "resume 2" or a few words of the title)')}\n` +
+      list.map((c, i) => `  ${String(i + 1).padStart(2)}. ${titleOf(c)}  ${dim(when(c.lastModified))}${c.sessionId === s.sessionId ? cyan('  ← current') : ''}`).join('\n') + '\n')
+    if (!list.length) return { ok: true, chats: [], note: 'No Claude chats in this project yet.' }
+    return {
+      ok: true,
+      chats: list.map((c, i) => ({ n: i + 1, title: titleOf(c), when: when(c.lastModified), current: c.sessionId === s.sessionId })),
+      note: 'Shown to the user in the Claude tab. Read out only the few most recent titles briefly; they pick one by number or words, then call claude_code with resume.'
+    }
+  }
+
+  // /resume <n | words | id>: switch this project to that chat and show its last lines.
+  async function resumeChat(dir: string, s: ProjectState, pick: string): Promise<ToolResult> {
+    const sdk = await import('@anthropic-ai/claude-agent-sdk')
+    const list = s.listed?.length ? s.listed : (s.listed = await sdk.listSessions({ dir, limit: 30, includeWorktrees: false }))
+    let chosen: SDKSessionInfo | undefined
+    if (/^\d+$/.test(pick)) chosen = list[Number(pick) - 1]
+    else chosen = list.find((c) => c.sessionId === pick) ?? list.map((c) => ({ c, score: matchScore(titleOf(c), pick) })).filter((x) => x.score >= 70).sort((a, b) => b.score - a.score)[0]?.c
+    if (!chosen) return { ok: false, error: `No chat matches "${pick}". List them first (resume with no choice).` }
+    s.sessionId = chosen.sessionId
+    s.lastReply = undefined
+    save()
+    const write = deps.log?.(dir)
+    write?.(`\n${cyan(`Resumed: ${titleOf(chosen)}`)} ${dim(when(chosen.lastModified))}\n`)
+    let last: string[] = []
+    try {
+      const msgs = await sdk.getSessionMessages(chosen.sessionId, { dir })
+      last = msgs
+        .filter((m) => m.type === 'user' || m.type === 'assistant')
+        .map((m) => {
+          const c = (m.message as { content?: unknown })?.content
+          const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((b: { type?: string; text?: string }) => (b.type === 'text' ? b.text ?? '' : '')).join(' ') : ''
+          return text.trim() ? `${m.type === 'user' ? 'You' : 'Claude'}: ${oneLine(text, 300)}` : ''
+        })
+        .filter(Boolean)
+        .slice(-6)
+      write?.(last.map((l) => dim('  ' + l)).join('\n') + '\n')
+    } catch {
+      /* the list still works without a preview */
+    }
+    return { ok: true, resumed: titleOf(chosen), lastMessages: last, note: 'The next message continues this chat.' }
   }
 
   const claudeCode: Tool = {
@@ -317,7 +391,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
       'edit and run code, under the user\'s own Claude Code permission settings; anything Claude Code would ask about asks the user). While Claude is still working, a new message is queued (or with when: "now", interrupts it). The chat continues across messages ' +
       '(new_session: true starts fresh). You are told when it finishes. WITHOUT `message` it returns what Claude ' +
       'last said in that project and whether it is still working; use it to read Claude\'s full reply to the user. ' +
-      'Pass the user\'s request to Claude in their own words. To stop Claude, cancel its task. The user SEES Claude live in ' +
+      'Pass the user\'s request to Claude in their own words. To STOP Claude ("stop Claude", "stop that"), call this with stop: true: like Esc, it stops the current step and keeps the chat. Never cancel_task a Claude task for that. Claude Code\'s slash commands work as the message: /resume (no choice = list chats; /resume 2 = switch), /clear (new chat), /model <name>, /compact, /review, /init, /cost, /context and the user\'s custom commands and skills. The user SEES Claude live in ' +
       'Orbi\'s Terminal window (a Claude tab per project, it opens by itself): for "open Claude Code in X" or "show me what Claude is doing", ' +
       'call this (without message it shows that tab). Never open a terminal and type "claude" for this: that starts a second, separate Claude.',
     parameters: {
@@ -325,6 +399,9 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
       properties: {
         project: { type: 'string', description: 'The project folder name (e.g. "dreamwalker", "flabs-backend") or its full path' },
         message: { type: 'string', description: 'What to tell Claude Code. Leave out to read its last reply.' },
+        chats: { type: 'boolean', description: 'true = list this project\'s Claude chats (like /resume), incl. ones from the terminal' },
+        resume: { type: 'string', description: 'Switch to one of those chats: its number from the list, words from its title, or its id. With message: continue it with that message' },
+        stop: { type: 'boolean', description: 'true = stop what Claude is doing right now (like Esc); the chat is kept' },
         new_session: { type: 'boolean', description: 'true = start a new Claude chat instead of continuing the last one' },
         when: { type: 'string', enum: ['next', 'now'], description: 'Only while Claude is still working: next (default) = queue the message for when its current step is done; now = interrupt it and send this first ("stop, do X instead")' }
       },
@@ -341,6 +418,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
     describe(args) {
       const dir = findProject(String(args.project ?? '')) // the pre-check: throws if there is no such project
       const msg = typeof args.message === 'string' ? args.message.trim() : ''
+      if (args.stop === true) return `Stop what Claude Code is doing in ${basename(dir)}`
       return msg ? `Ask Claude Code in ${dir}:\n\n    "${msg.slice(0, 300)}"` : `Read Claude Code's last reply in ${basename(dir)}`
     },
     async run(args) {
@@ -351,7 +429,38 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
       const s = of(dir)
-      const message = typeof args.message === 'string' ? args.message.trim().slice(0, 8000) : ''
+      let message = typeof args.message === 'string' ? args.message.trim().slice(0, 8000) : ''
+      // Claude Code's own slash commands. The ones that open a picker or a screen in the terminal are done here;
+      // every other one (/compact, /review, /init, /cost, /context, custom commands and skills) goes to Claude as is.
+      const slash = /^\/(\S+)\s*([\s\S]*)$/.exec(message)
+      const cmd = slash?.[1].toLowerCase()
+      if (args.chats === true || (cmd === 'resume' && !slash?.[2].trim())) return listChats(dir, s)
+      if (cmd === 'resume' || cmd === 'continue') {
+        args = { ...args, resume: slash?.[2].trim() }
+        message = ''
+      }
+      if (cmd === 'clear' || cmd === 'new') {
+        if (running(s)) return { ok: false, error: `Claude is working in ${basename(dir)}. Stop it first.` }
+        s.sessionId = undefined
+        save()
+        deps.log?.(dir)?.(dim('── new chat (the next message starts it) ──') + '\n')
+        return { ok: true, cleared: true, note: 'The next message starts a new Claude chat in this project.' }
+      }
+      if (cmd === 'model') {
+        s.model = slash?.[2].trim() || undefined
+        deps.log?.(dir)?.(dim(`── model: ${s.model ?? 'your default'} (from the next message) ──`) + '\n')
+        return { ok: true, model: s.model ?? 'default', note: 'Used from the next message on.' }
+      }
+      if (typeof args.resume === 'string' && args.resume.trim()) {
+        if (running(s)) return { ok: false, error: `Claude is working in ${basename(dir)}. Stop it first, then resume another chat.` }
+        const r = await resumeChat(dir, s, args.resume.trim())
+        if (!r.ok || !message) return r
+      }
+      if (args.stop === true) {
+        if (!running(s) || !s.live) return { ok: true, stopped: false, note: `Claude wasn't working in ${basename(dir)}.` }
+        await s.live.stop()
+        return { ok: true, stopped: true, note: 'Claude stopped what it was doing (like pressing Esc). The chat is kept: the next message continues it.' }
+      }
       if (!message) {
         deps.log?.(dir) // shows the project's Claude tab, so "open Claude in X" is something the user can see
         return {
