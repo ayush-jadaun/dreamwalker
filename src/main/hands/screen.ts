@@ -113,6 +113,10 @@ async function matchWindow(query: string): Promise<{ id: string; name: string } 
   const q = query.toLowerCase()
   let matches = sources.filter((s) => s.name.toLowerCase() === q)
   if (matches.length === 0) matches = sources.filter((s) => s.name.toLowerCase().includes(q))
+  // A full title from before a click ("Sign in – Google accounts - Google Chrome") is stale once the page
+  // changes; the app's part (" - Google Chrome") still finds the window (2026-12-20).
+  const app = q.includes(' - ') ? q.slice(q.lastIndexOf(' - ') + 3).trim() : ''
+  if (matches.length === 0 && app) matches = sources.filter((s) => s.name.toLowerCase().endsWith(app))
   if (matches.length === 0) {
     const found = await findWindow(query) // by program name
     if (typeof found === 'string') return { error: found }

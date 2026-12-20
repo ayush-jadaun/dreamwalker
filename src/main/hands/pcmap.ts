@@ -73,12 +73,23 @@ export function parseElements(out: string, max = 150): UiElement[] {
 // pc_ui_elements' `find`: the controls whose names contain the most of the given words, best first,
 // page order among equals. Words shorter than 2 letters are ignored ("a", "&").
 export function matchElements<T extends UiElement>(items: T[], find: string, limit: number): T[] {
-  const words = find.toLowerCase().split(/\s+/).filter((w) => w.length >= 2)
+  // Whole words count double, word starts (3+ letters) once ("log" finds "Login"); never the middle of a word: "in" from
+  // "Sign in" matched Minimize, Install and "View site information" (2026-12-20). Other browser tabs and the
+  // window's own buttons go last unless asked for: "Log in" listed five "Flabs … Login" tabs first.
+  const words = find.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2)
   if (words.length === 0) return items.slice(0, limit)
+  const esc = (w: string): string => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const res = words.map((w) => ({ whole: new RegExp(`(^|[^\\p{L}\\p{N}])${esc(w)}($|[^\\p{L}\\p{N}])`, 'iu'), start: w.length >= 3 ? new RegExp(`(^|[^\\p{L}\\p{N}])${esc(w)}`, 'iu') : null }))
+  const chrome = /\btabs?\b|minimi[sz]e|maximi[sz]e|restore|close/i.test(find) ? null : /^(TabItem|TitleBar)$/
+  const frame = /^(Minimize|Maximize|Restore|Close|View site information)$/
   return items
-    .map((item, order) => ({ item, order, score: words.filter((w) => item.name.toLowerCase().includes(w)).length }))
+    .map((item, order) => {
+      const score = res.reduce((n, r) => n + (r.whole.test(item.name) ? 2 : r.start?.test(item.name) ? 1 : 0), 0)
+      const late = chrome !== null && (chrome.test(item.type) || frame.test(item.name))
+      return { item, order, score, late }
+    })
     .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .sort((a, b) => Number(a.late) - Number(b.late) || b.score - a.score || a.order - b.order)
     .slice(0, limit)
     .map((x) => x.item)
 }

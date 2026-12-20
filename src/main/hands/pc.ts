@@ -68,6 +68,12 @@ export function pcTools(): Tool[] {
     throw new Error('Give an element id (from pc_ui_elements) or x and y (from the latest screenshot).')
   }
 
+  // pc_ui_elements is text, ~1 s; a screenshot is an image (~3 s and ~1000 tokens). The page title changes
+  // after most clicks, so the old full title stops matching: name the program instead.
+  const LOOK_AGAIN =
+    'Clicked. Before telling the user any result, look again with pc_ui_elements (window = the program name, ' +
+    'e.g. "Chrome", since the title may have changed); take a screenshot only if the elements do not tell you.'
+
   const elements: Tool = {
     name: 'pc_ui_elements',
     family: 'pc-control',
@@ -154,14 +160,14 @@ export function pcTools(): Tool[] {
           if (!right && count === 1) {
             // Ask the control itself to act; falls back to a mouse click at its CURRENT centre.
             const r = await pressElement(t.title, t.element.type, t.element.name, t.element.nth)
-            if (r.result === 'invoked') return { ok: true, clicked: t.label, how: 'pressed', note: 'Clicked. Before telling the user any result, look again: report what the screen shows now.' }
+            if (r.result === 'invoked') return { ok: true, clicked: t.label, how: 'pressed', note: LOOK_AGAIN }
             if (r.result === 'not found' || r.result === 'no window') return { ok: false, error: `${t.label} isn't there any more. List the elements again.` }
             const [x, y] = r.result.replace('click:', '').split(',').map(Number)
             point = { x, y }
           }
           const c = await clickAt(point.x, point.y, right, count)
           if (!c.clicked) return { ok: false, error: "That spot is covered by Dreamwalker's own window, so I didn't click." }
-          return { ok: true, clicked: t.label, how: 'mouse', note: 'Clicked. Before telling the user any result, look again: report what the screen shows now.' }
+          return { ok: true, clicked: t.label, how: 'mouse', note: LOOK_AGAIN }
         }
         if (!t.point) return { ok: false, error: 'Nothing to click.' }
         const c = await clickAt(t.point.x, t.point.y, right, count)
@@ -199,7 +205,8 @@ export function pcTools(): Tool[] {
       if (!isWindows && !isMac) return { ok: false, error: NOT_SUPPORTED }
       try {
         let text = typeof args.text === 'string' ? args.text : ''
-        if (!text) return { ok: false, error: 'No text to type.' }
+        // enter: true with no text = just press Enter (it typed a URL, then Enter alone failed, 2026-12-20).
+        if (!text && args.enter !== true) return { ok: false, error: 'No text to type.' }
         if (text.length > 2000) return { ok: false, error: 'That is too much to type at once (max 2000 characters).' }
         const el = typeof args.element === 'number' ? listed?.items.find((e) => e.id === args.element) : undefined
         // "Search X on this (YouTube) window": YouTube's own box often isn't listed yet, so Gemini typed into the
@@ -209,7 +216,7 @@ export function pcTools(): Tool[] {
         if (el && listed && /address|search or type|type a url/i.test(el.name) && /youtube/i.test(listed.title) && !/^\S+\.\S+$|:\/\//.test(text.trim())) {
           // Through Ctrl+L (selects the whole address): typing at the cursor appended "youtube.com" to the words.
           const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(text.trim())}`
-          const exe = /Microsoft.? Edge$/.test(listed.title) ? 'msedge' : / Brave$/.test(listed.title) ? 'brave' : /Firefox$/.test(listed.title) ? 'firefox' : 'chrome'
+          const exe = /Microsoft.? Edge$/.test(listed.title) ? 'msedge' : / Brave$/.test(listed.title) ? 'brave' : /Firefox$/.test(listed.title) ? 'firefox' : / Opera$/.test(listed.title) ? 'opera' : 'chrome'
           const r = await navigateTop(exe, url)
           if (r.startsWith('ok|')) return { ok: true, searchedYouTube: true, note: 'Searched on YouTube itself, in the same tab.' }
           return { ok: false, error: "Couldn't reach that browser window. Use open_url with the YouTube search link and tab: \"current\"." }
@@ -228,7 +235,7 @@ export function pcTools(): Tool[] {
         }
         // A box's old text is replaced, not added to: typing at the cursor put "youtube.com" after the words in
         // Chrome's address bar (2026-10-21). Only one-line boxes; a document's text is never selected and replaced.
-        if (el && (el.type === 'Edit' || el.type === 'ComboBox') && args.replace !== false) {
+        if (text && el && (el.type === 'Edit' || el.type === 'ComboBox') && args.replace !== false) {
           await new Promise((r) => setTimeout(r, 80))
           await selectAll()
         }

@@ -51,4 +51,9 @@ describe('pc_ui_elements find', () => {
   })
   it('keeps the original ids (pc_click uses them)', () => assert.equal(matchElements(page, 'search', 10)[0].id, 5))
   it('nothing matches → empty', () => assert.deepEqual(matchElements(page, 'cricket', 10), []))
+  it('never matches inside a word, puts other tabs last', () => {
+    const t = (id: number, type: string, name: string) => ({ id, type, name, x: 0, y: 0, enabled: true })
+    const chrome = [t(1, 'Button', 'Minimize'), t(2, 'TabItem', 'Portal Login'), t(3, 'Hyperlink', 'View site information'), t(4, 'MenuItem', 'Log in')]
+    assert.deepEqual(matchElements(chrome, 'Sign in Log in', 10).map((e) => e.id), [4, 2])
+  })
 })

@@ -46,7 +46,7 @@ export const playYoutube: Tool = {
     type: 'object',
     properties: {
       query: { type: 'string' },
-      browser: { type: 'string', enum: ['default', 'chrome', 'edge', 'firefox', 'brave'] },
+      browser: { type: 'string', enum: ['default', 'chrome', 'edge', 'firefox', 'brave', 'opera'] },
       incognito: { type: 'boolean' },
       tab: { type: 'string', enum: ['new', 'current'], description: '"current" plays it in the browser window the user sees' }
     },

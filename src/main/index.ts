@@ -276,7 +276,9 @@ let lastSpeechAt = 0 // when the mic last heard someone talking (finished-task a
 function micIn(pcm: Uint8Array): void {
   if (rms(pcm) >= 0.02) lastSpeechAt = Date.now()
   if (confirmer.pending) {
-    if (answers && brain.state !== 'speaking') {
+    // A phone request is answered on the phone (or by a click here), never by the laptop's mic: nobody is at
+    // the laptop, and a "no", "wait" or "nahi" from the room denied phone taps (2026-12-20).
+    if (answers && brain.state !== 'speaking' && !remote?.commandActive) {
       const answer = answers.feed(pcm)
       if (answer) {
         console.log(`[confirm] heard "${answer}" (recognised on this computer)`)
@@ -399,6 +401,9 @@ const brain = new Brain(
         current.source = 'remote'
         current.tainted = true
         current.taintedBy = 'remote'
+        // One yes on the phone covers that family's low-risk steps for 10 minutes, across messages: each phone
+        // message is a new request, so "click login", "Google", "next" each asked again (2026-12-20).
+        for (const [family, until] of phoneGrants) if (until > Date.now()) current.grants.add(family)
       }
     }
   },
@@ -650,7 +655,7 @@ const linkEvents: LinkEvents = {
   onTranscript: (role, text) => {
     if (role === 'user') {
       brain.modelHeardUser()
-      confirmer.userSaid(text) // a spoken yes/no answers an open confirmation
+      if (!remote?.commandActive) confirmer.userSaid(text) // a spoken yes/no answers an open confirmation (not a phone one)
       requestSoFar += text
     } else {
       replySoFar += text
@@ -828,6 +833,8 @@ const newRequest = (source: ActionSource): RequestContext => ({
   toolCalls: 0
 })
 let current: RequestContext = newRequest('voice')
+const PHONE_GRANT_MS = 10 * 60_000
+const phoneGrants = new Map<string, number>() // tool family → until when a phone yes still covers it
 
 // ── Presence, session timeline, link health (docs/build-log/09-ui.md) ──────────────────────────
 // Presence = what the face shows, worked out in main/presence.ts from everything below. Pushed only
@@ -1152,6 +1159,7 @@ async function askUser(id: string, req: ConfirmRequest, meta: { tool?: string; r
       const answered = new AbortController()
       const onPhone = remote.askConfirm(req.action, meta.risk ?? 'high', answered.signal).then((ok): Answer | null => {
         if (answered.signal.aborted) return null // the laptop answered first
+        console.log(`[confirm] the phone said ${ok ? 'yes' : 'no'}`)
         confirmer.heardAnswer(ok ? 'yes' : 'no') // closes the laptop's dialog with the phone's answer
         return ok ? 'yes' : 'no'
       })
@@ -1404,7 +1412,7 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
             tool.family === 'phone-control'
               ? 'Yes also lets it keep looking at and tapping your phone for the rest of this task. Calls and texts still ask.'
               : tool.family === 'pc-control'
-                ? 'Yes also lets it keep looking, clicking and typing on this PC for the rest of this task. Buttons like Send, Pay, Buy or Delete still ask.'
+                ? `Yes also lets it keep looking, clicking and typing on this PC ${ctx.source === 'remote' ? 'for the next 10 minutes' : 'for the rest of this task'}. Buttons like Send, Pay, Buy or Delete still ask.`
                 : undefined
         },
         { tool: tool.name, risk, untrusted: ctx.tainted ? sourceWords(ctx.taintedBy) : null }
@@ -1427,7 +1435,10 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
       record('denied', result)
       return answer(result, undefined, true)
     }
-    if (tool.family) ctx.grants.add(tool.family)
+    if (tool.family) {
+      ctx.grants.add(tool.family)
+      if (ctx.source === 'remote') phoneGrants.set(tool.family, Date.now() + PHONE_GRANT_MS)
+    }
   }
 
   card()

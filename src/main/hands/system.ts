@@ -66,19 +66,24 @@ export const getSystemStats: Tool = {
 }
 
 // Browser executables, from a FIXED list. The AI picks a key; it never supplies a program name.
-const BROWSERS: Record<string, string> = { chrome: 'chrome', edge: 'msedge', firefox: 'firefox', brave: 'brave' }
+const BROWSERS: Record<string, string> = { chrome: 'chrome', edge: 'msedge', firefox: 'firefox', brave: 'brave', opera: 'opera' }
 // Each browser's private-window switch. "Open it in incognito" was refused before (2026-10-21).
-const PRIVATE_FLAG: Record<string, string> = { chrome: '--incognito', edge: '--inprivate', firefox: '-private-window', brave: '--incognito' }
+const PRIVATE_FLAG: Record<string, string> = { chrome: '--incognito', edge: '--inprivate', firefox: '-private-window', brave: '--incognito', opera: '--private' }
 
-// The browser opened last, for tab: "current" ("in the same window").
+// The browser used last (named, or opened with open_app): later links go there too, and tab: "current" uses it.
+// "Open Opera and search overleaf" sent the search to Chrome, the default browser (2026-12-20).
 let lastBrowser: { browser: string; incognito: boolean } | null = null
+export function browserKey(appName: string): string | null {
+  const n = appName.toLowerCase()
+  return Object.keys(BROWSERS).find((k) => n.includes(k === 'edge' ? 'microsoft edge' : k)) ?? null
+}
 
 export const openUrl: Tool = {
   name: 'open_url',
   description:
     "Open a web page in a browser. Only https:// links are allowed. Use it when the user asks to open, show, " +
-    'or go to a website. Pass browser to choose one (chrome, edge, firefox, brave); otherwise the default ' +
-    'browser is used. incognito: true opens a private window (incognito / InPrivate). To search or look ' +
+    'or go to a website. Pass browser to choose one (chrome, edge, firefox, brave, opera); otherwise the browser the user ' +
+    'named or opened last is used (else the default one). incognito: true opens a private window (incognito / InPrivate). To search or look ' +
     'something up ("open India vs New Zealand", "search for X"), open Google: https://www.google.com/search?q=... ' +
     '(the default). Use YouTube only when the user says YouTube or video: ' +
     'https://www.youtube.com/results?search_query=... (to PLAY a YouTube video, use play_youtube). ' +
@@ -89,7 +94,7 @@ export const openUrl: Tool = {
     type: 'object',
     properties: {
       url: { type: 'string', description: 'Full URL starting with https://' },
-      browser: { type: 'string', enum: ['default', 'chrome', 'edge', 'firefox', 'brave'] },
+      browser: { type: 'string', enum: ['default', 'chrome', 'edge', 'firefox', 'brave', 'opera'] },
       incognito: { type: 'boolean', description: 'open it in a private / incognito window' },
       tab: { type: 'string', enum: ['new', 'current'] }
     },
@@ -129,8 +134,8 @@ export const openUrl: Tool = {
 
     const incognito = args.incognito === true
     // A private window needs a named browser (the default one can't be asked for one): Chrome unless said.
-    const browser = str(args.browser) && str(args.browser) !== 'default' ? str(args.browser) : incognito ? 'chrome' : 'default'
-    lastBrowser = browser === 'default' ? null : { browser, incognito }
+    const browser = str(args.browser) && str(args.browser) !== 'default' ? str(args.browser) : incognito ? 'chrome' : (lastBrowser?.browser ?? 'default')
+    if (browser !== 'default') lastBrowser = { browser, incognito }
     if (browser !== 'default') {
       const exe = BROWSERS[browser]
       if (!exe) return { ok: false, error: `Unknown browser "${browser}". Choose one of: ${Object.keys(BROWSERS).join(', ')}` }
@@ -207,6 +212,8 @@ export const openApp: Tool = {
     }
     const before = new Set((await listWindows()).map((w) => w.pid))
     await launchStartApp(pick.appId)
+    const b = browserKey(pick.name)
+    if (b) lastBrowser = { browser: b, incognito: false }
     // VERIFY (A3): wait up to 6 s for a NEW window whose title or program matches the app's name.
     // If none shows up, say so honestly instead of a confident "done".
     const words = pick.name.toLowerCase().split(/\s+/).filter((w) => w.length > 2)
