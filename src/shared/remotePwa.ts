@@ -5,6 +5,7 @@
 // POST /command, /confirm-reply, /contacts, /stop, /upload (phone -> laptop) and /dl/<id> (a file the
 // laptop sent). The pairing token comes from the QR code (#t=<token>) or is pasted once, and is kept in
 // localStorage. Behind the relay, a "laptop" event says whether the laptop is connected right now.
+// The live screen view (🖥): POST /screen {op: start|beat|stop|click|type|key} and GET /frame?after=n (newest JPEG).
 
 export const PWA_HTML = /* html */ `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -43,8 +44,13 @@ input{flex:1;min-width:0;font:inherit;background:#161a20;border:1px solid #2a313
 #orbiwrap{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line)}
 #label{color:var(--dim);font-size:13px;flex:1}
 #stop{display:none}#stop.show{display:inline-block}
+#scr{position:fixed;inset:0;z-index:5;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#scr .sbar{display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--line)}#scrst{flex:1;font-size:13px;color:var(--dim)}
+#sview{flex:1;overflow:auto;display:flex;align-items:center}
+#simg{display:block;width:100%;height:auto;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.skeys{display:flex;gap:8px;padding:0 16px calc(10px + env(safe-area-inset-bottom))}.skeys button{flex:1;padding:9px 6px}
 </style></head><body>
-<header><span id="dot" class="dot" title="connection"></span><b>Orbi Remote</b><span id="lap"></span><button class="icon" id="snd" title="voice on/off">🔊</button></header>
+<header><span id="dot" class="dot" title="connection"></span><b>Orbi Remote</b><span id="lap"></span><button class="icon" id="scrb" title="see and control the laptop screen" hidden>🖥</button><button class="icon" id="snd" title="voice on/off">🔊</button></header>
 <div id="gate" class="gate">
   <div>Scan the QR code on your laptop (Orbi → Phone), or paste the pairing code:</div>
   <input id="tok" placeholder="pairing code" autocomplete="off">
@@ -56,6 +62,10 @@ input{flex:1;min-width:0;font:inherit;background:#161a20;border:1px solid #2a313
 <div id="chips" hidden></div>
 <form id="f" hidden><button type="button" class="icon" id="att" title="send a file to the laptop">📎</button><input id="cmd" placeholder="Tell Orbi…" autocomplete="off" enterkeyhint="send"><button type="button" class="grey" id="mic" title="speak">🎤</button><button>Send</button></form>
 <input type="file" id="pick" hidden>
+<div id="scr" hidden><div class="sbar"><span id="scrst"></span><button class="red" id="scrx" type="button">Stop</button></div>
+<div id="sview"><img id="simg" alt="the laptop's screen"></div>
+<form id="sf"><input id="stx" placeholder="Type on the laptop…" autocomplete="off" autocapitalize="off" enterkeyhint="send"><button>Type</button></form>
+<div class="skeys"><button type="button" class="grey" data-k="enter">Enter</button><button type="button" class="grey" data-k="backspace">⌫</button><button type="button" class="grey" data-k="escape">Esc</button><button type="button" class="grey" data-k="tab">Tab</button></div></div>
 <script>
 var $=function(id){return document.getElementById(id)},log=$("log"),dot=$("dot")
 var esc=function(s){return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
@@ -77,6 +87,7 @@ function connect(){if(es)es.close();es=new EventSource(q("/events"))
   es.onmessage=function(e){var m;try{m=JSON.parse(e.data)}catch(x){return}
     if(m.type==="presence"){applyPresence(m.presence);return}
     if(m.type==="laptop"){setLaptop(m.online);return}
+    if(m.type==="screen"){scrState(m);return}
     if(m.type==="audio"){if(voice){ensureAudio();playChunk(m.b64)}return}
     if(m.type==="audio-stop"){stopAudio();return}
     if(m.type==="reply"){if(!reply)reply=row("orbi","<span></span>").firstChild;reply.textContent+=m.text;log.scrollTop=log.scrollHeight;return}
@@ -95,7 +106,7 @@ function askConfirm(m){reply=null
   b[0].onclick=function(){answer(true)};b[1].onclick=function(){answer(false)}
   if(navigator.vibrate)navigator.vibrate([80,60,80])}
 var started=false
-function start(){$("gate").hidden=true;$("orbiwrap").hidden=false;log.hidden=false;$("f").hidden=false;$("chips").hidden=false;setVoice(voice);connect();if(!started)startOrbi();started=true;chips();checkCode()}
+function start(){$("scrb").hidden=false;$("gate").hidden=true;$("orbiwrap").hidden=false;log.hidden=false;$("f").hidden=false;$("chips").hidden=false;setVoice(voice);connect();if(!started)startOrbi();started=true;chips();checkCode()}
 // A wrong or old pairing code only shows as a dead connection: ask once, and if it's refused, go back to pairing.
 function checkCode(){fetch(q("/ping")).then(function(r){if(r.ok)return r.json().then(function(j){if(j.unknown)row("ev","No laptop has used this pairing code lately. If Orbi is running, scan the QR code on the laptop again.")});if(r.status===401){if(es)es.close();store.set("dw.token","");token="";
   $("gate").hidden=false;$("orbiwrap").hidden=true;log.hidden=true;$("f").hidden=true;$("chips").hidden=true
@@ -164,6 +175,33 @@ if(SR){var mic=$("mic"),rec=null,listening=false
 // Share contacts (Contact Picker, Chrome on Android): only the ones you pick, and only to your laptop.
 if(navigator.contacts&&navigator.contacts.select){QUICK.push("Share contacts")
   var oldChips=chips;chips=function(){oldChips();var c=$("chips"),b=c.lastChild;b.onclick=function(){navigator.contacts.select(["name","tel"],{multiple:true}).then(function(cs){if(cs.length)return post("/contacts",{contacts:cs})}).catch(function(){row("ev","(couldn't read contacts)")})}}}
+// Live screen view: a fallback for what Orbi can't do by itself. The laptop asks first; frames come only
+// while this is open (a heartbeat every 3 s), newest only. Tap = click, hold = right click.
+var scr={on:false,gen:0,after:0,beat:null,url:null,hold:null,down:null,long:false},im=$("simg")
+function scrPost(b){return post("/screen",b).catch(function(e){$("scrst").textContent="✕ "+e.message})}
+// The question shows in the chat (where Allow/Deny cards appear); the view opens once the laptop says yes.
+function scrOpen(){if(scr.on)return;scr.on=true;scr.gen++;scr.after=0;row("ev","🖥 asking the laptop to show its screen…")
+  post("/screen",{op:"start"}).catch(function(e){scrClose(false);row("ev","✕ "+esc(e.message))});scr.beat=setInterval(function(){scrPost({op:"beat"})},3000);pollFrame(scr.gen)}
+function scrClose(tell){if(!scr.on)return;scr.on=false;clearInterval(scr.beat);$("scr").hidden=true;im.removeAttribute("src")
+  if(scr.url){URL.revokeObjectURL(scr.url);scr.url=null}if(tell)post("/screen",{op:"stop"}).catch(function(){})}
+function pollFrame(g){if(!scr.on||g!==scr.gen)return
+  fetch(q("/frame?after="+scr.after)).then(function(r){if(r.status!==200)return;scr.after=Number(r.headers.get("x-frame"))||scr.after
+    return r.blob().then(function(b){if(!scr.on||g!==scr.gen)return;var u=URL.createObjectURL(b);im.src=u;if(scr.url)URL.revokeObjectURL(scr.url);scr.url=u})})
+  .catch(function(){}).then(function(){setTimeout(function(){pollFrame(g)},200)})}
+function scrState(m){if(m.state==="on"){if(scr.on){$("scr").hidden=false;$("scrst").textContent="Live: tap = click, hold = right click"}return}
+  if(m.state==="asking")return
+  if(scr.on){scrClose(false);if(m.msg)row("ev",esc(m.msg))}}
+function tap(pt,right){var r=im.getBoundingClientRect();if(!r.width||!im.src)return;var x=(pt.x-r.left)/r.width,y=(pt.y-r.top)/r.height
+  if(x<0||x>1||y<0||y>1)return;scrPost({op:"click",x:x,y:y,right:right});if(navigator.vibrate)navigator.vibrate(right?40:12)}
+im.addEventListener("contextmenu",function(e){e.preventDefault()})
+im.onpointerdown=function(e){var pt={x:e.clientX,y:e.clientY};scr.down=pt;scr.long=false;clearTimeout(scr.hold);scr.hold=setTimeout(function(){if(scr.down===pt){scr.long=true;tap(pt,true)}},550)}
+im.onpointermove=function(e){if(scr.down&&Math.abs(e.clientX-scr.down.x)+Math.abs(e.clientY-scr.down.y)>12){clearTimeout(scr.hold);scr.down=null}}
+im.onpointerup=function(){clearTimeout(scr.hold);if(scr.down&&!scr.long)tap(scr.down,false);scr.down=null}
+im.onpointercancel=function(){clearTimeout(scr.hold);scr.down=null}
+$("scrb").onclick=scrOpen;$("scrx").onclick=function(){scrClose(true)}
+$("sf").onsubmit=function(e){e.preventDefault();var t=$("stx").value;if(!t)return;$("stx").value="";scrPost({op:"type",text:t})}
+Array.prototype.forEach.call(document.querySelectorAll(".skeys button"),function(b){b.onclick=function(){scrPost({op:"key",key:b.dataset.k})}})
+document.addEventListener("visibilitychange",function(){if(document.hidden)scrClose(true)}) // away from the app = stop watching
 if(token)start()
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(function(){})
 </script></body></html>`

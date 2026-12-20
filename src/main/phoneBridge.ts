@@ -17,6 +17,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, extname } from 'node:path'
 import { PWA_HTML, PWA_ICON, PWA_MANIFEST, PWA_SERVICE_WORKER } from '../shared/remotePwa.ts'
+import { liveScreen, type LiveScreenHooks } from './liveScreen.ts'
 
 export interface RemoteStatus {
   relay: string | null // the relay's URL, or null when it's switched off
@@ -40,6 +41,8 @@ export interface PhoneBridge {
   commandActive: boolean
   token: string
   readonly status: RemoteStatus
+  /** End the phone's live screen view from the laptop (its Stop button). */
+  stopScreen(why: string): void
   stop(): void
 }
 
@@ -50,6 +53,7 @@ export interface BridgeOptions {
   onStop?: () => void // the phone's Stop button: silence Orbi now
   onUpload?: (name: string, data: Buffer) => Promise<string> // a file sent from the phone; returns where it was saved
   onStatus?: (status: RemoteStatus) => void
+  screen?: LiveScreenHooks // the live screen view (liveScreen.ts); without it the phone's Screen button says no
   relayUrl?: string | null
   port?: number | null // null = no local server
 }
@@ -178,6 +182,8 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
         return void contacts(body)
       case 'stop':
         return opts.onStop?.()
+      case 'screen':
+        return screenMessage(body)
       case 'phones':
         return setStatus({ phones: typeof m.count === 'number' ? m.count : status.phones })
       case 'upload': {
@@ -248,6 +254,33 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
     }
   }
 
+  // ── Live screen view (liveScreen.ts): frames are NOT events. Through the relay each frame replaces the
+  // last one (PUT /laptop/frame) and the phone fetches the newest (GET /frame); the local server keeps
+  // just the newest too. Never in the event stream, never in the relay's history.
+  let localFrame: { buf: Buffer; n: number; at: number } | null = null
+  let frameN = 0
+  async function publishFrame(jpeg: Buffer): Promise<void> {
+    if (opts.port) localFrame = { buf: jpeg, n: ++frameN, at: Date.now() }
+    if (!relay || !status.relayOnline) return
+    const res = await fetch(`${relay}/laptop/frame`, {
+      method: 'PUT',
+      headers: { ...auth, 'content-type': 'image/jpeg' },
+      body: jpeg,
+      signal: AbortSignal.timeout(5_000)
+    })
+    if (!res.ok) throw new Error(`the relay refused the frame (${res.status})`)
+  }
+  const screen = opts.screen
+    ? liveScreen(opts.screen, publishFrame, (state, msg) => {
+        if (state !== 'on') localFrame = null
+        push({ type: 'screen', state, msg })
+      })
+    : null
+  async function screenMessage(body: Record<string, unknown>): Promise<void> {
+    if (!screen) return void (body.op === 'start' && push({ type: 'screen', state: 'off', msg: 'This laptop has no live view.' }))
+    await screen.message(body)
+  }
+
   // ── Out to the phone(s), both ways ──
   function push(obj: { type: string; [k: string]: unknown }): void {
     const line = `data: ${JSON.stringify(obj)}\n\n`
@@ -309,7 +342,9 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
     },
     sendAudio: (pcm) => push({ type: 'audio', b64: Buffer.from(pcm).toString('base64') }),
     stopAudio: () => push({ type: 'audio-stop' }),
+    stopScreen: (why) => screen?.stop(why),
     stop: () => {
+      screen?.stop('The phone remote stopped.')
       stopped = true
       live?.abort()
       server?.close()
@@ -400,11 +435,22 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
         return reply(res, 200, { ok: true })
       }
       if (p === '/contacts') return reply(res, 200, { ok: true, count: contacts(await readJson(req)) })
+      if (p === '/screen') {
+        void screenMessage(await readJson(req)).catch(() => {})
+        return reply(res, 200, { ok: true })
+      }
       if (p === '/upload') {
         const data = await readBody(req, MAX_UPLOAD)
         const result = await upload(url.searchParams.get('name') ?? 'file', data)
         return reply(res, result.ok ? 200 : 502, result)
       }
+    }
+    if (p === '/frame') {
+      // The newest frame, if it's newer than the one the phone has (?after=n) and fresh; else 204.
+      const f = localFrame
+      if (!f || f.n <= Number(url.searchParams.get('after') ?? 0) || Date.now() - f.at > 5_000) return void res.writeHead(204, { 'cache-control': 'no-store' }).end()
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store', 'x-frame': String(f.n) })
+      return void res.end(f.buf)
     }
     if (p.startsWith('/dl/')) {
       const f = files.get(p.slice(4))

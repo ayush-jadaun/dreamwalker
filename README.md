@@ -46,6 +46,12 @@ a file to put it in the laptop's Downloads. Names may be rough: apps, windows an
   on the phone and on the laptop at once; the first answer wins and closes the other. No answer in 60 s = no.
 - **Without the relay:** `DW_RELAY=off`; the app still serves the same page on `http://localhost:8787` for your
   own tunnel (`cloudflared tunnel --url http://localhost:8787`). `DW_PORT=0` turns that off too.
+- **Live screen view (fallback):** 🖥 in the phone app shows the laptop's screen (~1000 px, up to 3 frames a
+  second); tap = click, hold = right click, plus a text box and Enter / ⌫ / Esc / Tab. Each session asks first
+  ("Let your phone see and control this screen"); while it's on, a bar at the top of the laptop screen says so
+  and has Stop. Frames flow only while the view is open (a heartbeat every 3 s; 10 s of silence ends it), newest
+  frame only, never stored (the relay keeps one frame per room in memory, gone after 5 s). Every click, key and
+  text (its length, not the text) goes in the Ledger as `phone_screen`. Needs the new relay (`node relay/deploy.mjs`).
 - **Laptop must be awake:** keep it plugged in with sleep off; a sleeping laptop shows "laptop offline".
 
 ## Run it (Windows)
