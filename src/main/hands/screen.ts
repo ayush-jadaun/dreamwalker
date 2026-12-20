@@ -154,6 +154,15 @@ async function oneWindow(query: string) {
   return done(pictured.thumbnail.toJPEG(JPEG_QUALITY), `${size.width}×${size.height}`, 'window capture')
 }
 
+/** A picture of one app's window (not ours), for a person: send_to_phone. */
+export async function windowJpeg(query: string): Promise<{ jpeg: Buffer; name: string }> {
+  const r = await oneWindow(query)
+  if (!('result' in r)) throw new Error(r.error)
+  const a = r.attachments?.[0]
+  if (!a) throw new Error(`Couldn't capture "${query}".`)
+  return { jpeg: Buffer.from(a.data, 'base64'), name: String(r.result.captured).replace(/^the window "|", .*$/g, '') }
+}
+
 export const takeScreenshot: Tool = {
   name: 'take_screenshot',
   family: 'pc-control', // one yes covers looking AND clicking in a PC task

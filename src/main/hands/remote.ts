@@ -7,26 +7,30 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { PhoneBridge } from '../phoneBridge'
 import { resolveInside } from './files'
-import { screenJpeg } from './screen'
+import { screenJpeg, windowJpeg } from './screen'
 import type { Tool } from './tool'
 import { isWindows, NOT_WINDOWS } from './windows'
 
 const fail = (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) })
 const mb = (n: number): string => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 
-export function remoteTools(bridge: () => PhoneBridge | undefined): Tool[] {
+export function remoteTools(bridge: () => PhoneBridge | undefined, terminalShot?: (tab?: number) => Promise<Buffer>): Tool[] {
   const sendToPhone: Tool = {
     name: 'send_to_phone',
     description:
       "Send a file from this laptop to the user's phone (the Orbi Remote app), where they can download it. Use it " +
       'whenever the user asks for a file "on my phone", "send me ...", or asks from the phone for a file or a deck ' +
-      "you made. With `screenshot: true` it sends a picture of the laptop's screen instead. If you don't know the " +
+      "you made. With `screenshot: true` it sends a picture of the laptop's screen instead; add `window` (an app or window title, e.g. \"Chrome\") for just that app. " +
+      "`terminal: true` sends a picture of Orbi's Terminal window (shells and Claude Code logs; `tab` picks one). If you don't know the " +
       "exact path, find the file first (list_folder). Up to 50 MB. Works only when the phone remote is set up.",
     parameters: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'The file, e.g. "Downloads/report.pdf" or a full path' },
-        screenshot: { type: 'boolean', description: "true = send a screenshot of the laptop's screen (no path)" }
+        screenshot: { type: 'boolean', description: "true = send a screenshot of the laptop's screen (no path)" },
+        window: { type: 'string', description: 'With screenshot: only this app/window (a title or program name)' },
+        terminal: { type: 'boolean', description: "true = a picture of Orbi's Terminal window (no path)" },
+        tab: { type: 'integer', description: 'With terminal: which tab (default: the newest)' }
       }
     },
     risk: 'low',
@@ -37,7 +41,8 @@ export function remoteTools(bridge: () => PhoneBridge | undefined): Tool[] {
     harmless: true,
     family: 'remote',
     async describe(args) {
-      if (args.screenshot === true) return "Send a screenshot of the laptop's screen to your phone"
+      if (args.terminal === true) return 'Send a picture of the Terminal window to your phone'
+      if (args.screenshot === true) return typeof args.window === 'string' && args.window.trim() ? `Send a screenshot of "${args.window.trim()}" to your phone` : "Send a screenshot of the laptop's screen to your phone"
       const file = await resolveInside(args.path, true)
       return `Send ${basename(file)} to your phone`
     },
@@ -45,13 +50,23 @@ export function remoteTools(bridge: () => PhoneBridge | undefined): Tool[] {
       const b = bridge()
       if (!b) return { ok: false, error: 'The phone remote is not running on this laptop.' }
       try {
-        if (args.screenshot === true) {
+        if (args.screenshot === true || args.terminal === true) {
           const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
           const file = join(tmpdir(), `Screenshot ${stamp}.jpg`)
-          await writeFile(file, await screenJpeg(0, 85)) // its real size, for a person to read
+          const one = typeof args.window === 'string' && args.window.trim() ? args.window.trim() : ''
+          let what = 'a screenshot of the screen'
+          if (args.terminal === true) {
+            if (!terminalShot) return { ok: false, error: 'The Terminal window is not available.' }
+            await writeFile(file, await terminalShot(typeof args.tab === 'number' ? args.tab : undefined))
+            what = 'a picture of the Terminal window'
+          } else if (one) {
+            const w = await windowJpeg(one)
+            await writeFile(file, w.jpeg)
+            what = `a screenshot of "${w.name}"`
+          } else await writeFile(file, await screenJpeg(0, 85)) // its real size, for a person to read
           try {
             const sent = await b.offerFile(file)
-            return { ok: true, sent: 'a screenshot of the screen', size: mb(sent.size) }
+            return { ok: true, sent: what, size: mb(sent.size) }
           } finally {
             await rm(file, { force: true })
           }

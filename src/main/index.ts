@@ -423,7 +423,7 @@ registerTools(ledgerTools({ ledger: () => ledger, findTool }))
 // The link finds the phone (USB or wireless debugging) and checks it every 30 s; the tools use it.
 const phone = new PhoneLink((status) => send(IPC.phoneStatus, status))
 registerTools(phoneTools(phone))
-registerTools(remoteTools(() => remote))
+registerTools(remoteTools(() => remote, (tab) => terminals.snapshot(tab)))
 
 // Routines taught by voice (A5, hands/routines.ts): "when I say back home, open Docker and VS Code".
 const routines = new RoutineStore(join(app.getPath('userData'), 'routines.json'))

@@ -132,6 +132,21 @@ export class Terminals {
     else win.webContents.once('did-finish-load', () => setTimeout(reveal, 50))
   }
 
+  /** A picture of the Terminal window showing one tab (default: the newest), e.g. for the phone. */
+  async snapshot(tabId?: number): Promise<Buffer> {
+    const s = tabId === undefined ? this.latest() : this.sessions.get(tabId)
+    if (!s) throw new Error(tabId === undefined ? 'No terminal is open.' : `There is no terminal tab ${tabId}.`)
+    const win = this.window()
+    if (!this.ready) await new Promise<void>((r) => win.webContents.once('did-finish-load', () => setTimeout(r, 300)))
+    if (win.isMinimized()) win.restore()
+    if (!win.isVisible()) win.showInactive()
+    win.webContents.send(IPC.consoleSelect, s.id)
+    await new Promise((r) => setTimeout(r, 350)) // let it draw the tab
+    const img = await win.webContents.capturePage()
+    if (img.isEmpty()) throw new Error("Couldn't capture the Terminal window.")
+    return img.toJPEG(85)
+  }
+
   dispose(): void {
     for (const s of this.sessions.values()) s.pty?.kill()
   }

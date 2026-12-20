@@ -95,7 +95,7 @@ function connect(){if(es)es.close();es=new EventSource(q("/events"))
     if(m.type==="audio-stop"){stopAudio();return}
     if(m.type==="reply"){if(!reply)reply=row("orbi","<span></span>").firstChild;reply.textContent+=m.text;log.scrollTop=log.scrollHeight;return}
     if(m.type==="turn-end"){reply=null;return}
-    if(m.type==="file-ready"){reply=null;row("file",'<a href="'+esc(q(m.url))+'" download="'+esc(m.name)+'">📎 '+esc(m.name)+(m.size?" ("+fmt(m.size)+")":"")+"</a>");return}
+    if(m.type==="file-ready"){reply=null;row("file",(/\.(jpe?g|png|webp)$/i.test(m.name)?'<a href="'+esc(q(m.url))+'" target="_blank"><img src="'+esc(q(m.url))+'" alt="'+esc(m.name)+'" style="display:block;max-width:100%;border-radius:8px;margin-bottom:6px"></a>':"")+'<a href="'+esc(q(m.url))+'" download="'+esc(m.name)+'">📎 '+esc(m.name)+(m.size?" ("+fmt(m.size)+")":"")+"</a>");return}
     if(m.type==="confirm"){askConfirm(m);return}
     if(m.type==="confirm-close"){var el=$("c_"+m.id);if(el&&!el.dataset.answered){el.dataset.answered="1";el.textContent=(m.by==="laptop"?"✓ answered on the laptop: ":"⌛ no answer, so Orbi didn't do it: ")+m.summary}return}
     if(m.msg)row("ev",esc(m.msg))}}
