@@ -669,6 +669,10 @@ export class AzureLink implements VoiceLink {
 
   // Ask for a reply, now if nothing else is going on, or as soon as it is. (Only one at a time, and not
   // while the user is talking: their turn's own reply will see whatever we added.)
+  /** True = this reply goes to the phone: text only. Speech streams in real time (a 6 s sentence takes 6 s to
+   *  arrive) and costs ~2.7x more per token; the phone shows text anyway. Set by main (remote.commandActive). */
+  replyAsText: () => boolean = () => false
+
   private requestResponse(): void {
     if (!this.socket || !this.ready) return // the replay after reconnecting asks again
     if (this.response !== 'idle' || this.userTurn) {
@@ -677,7 +681,7 @@ export class AzureLink implements VoiceLink {
     }
     this.response = 'requested'
     this.owed = false
-    this.sendRaw({ type: 'response.create' })
+    this.sendRaw(this.replyAsText() ? { type: 'response.create', response: { output_modalities: ['text'] } } : { type: 'response.create' })
   }
 
   // In a new session, the call a result answers doesn't exist yet: create it first (from what we saw),

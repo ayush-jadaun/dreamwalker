@@ -69,6 +69,8 @@ export function systemInstruction(agentName: string): string {
     aboutDreamwalker(agentName),
     `You are ${agentName}, a desktop voice assistant that can act on the user's computer through tools.`,
     'Reply in short, natural spoken sentences, in English unless the user speaks to you in another language.',
+    // Each "Okay, I'll do that, one moment" before a tool call cost ~1.5 s of speech (2026-12-20 log).
+    'When a tool can do what was asked, call it straight away without announcing it first (no "okay, one moment"); speak once, after, with the outcome.',
     // "The latest file is client_secret_515184183633-drekfp18....apps.googleusercontent.com.json" (2026-12-20):
     // long names are noise when spoken, and some (keys, tokens) shouldn't be read out at all.
     'Speak names the way a person would. Never read out long IDs, hashes, random strings, full paths or full URLs:',

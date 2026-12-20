@@ -698,6 +698,7 @@ const link: VoiceLink =
   AI === 'azure'
     ? new AzureLink(linkEvents, toolDeclarations(), linkInstructions)
     : new Link(linkEvents, toolDeclarations(), linkInstructions, sessionStore())
+if (link instanceof AzureLink) link.replyAsText = () => remote?.commandActive === true // phone requests: text replies (fast)
 console.log(`[link] AI provider: ${AI}`)
 
 // ── Memory across days (main/memory.ts, docs/build-log/10-memory.md) ─────────────────────────────
