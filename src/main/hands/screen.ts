@@ -10,14 +10,15 @@
 //   switches on caution mode.
 // - Coming in M5 (C3): passwords and keys on screen get blurred locally BEFORE the image leaves.
 
-import { BrowserWindow, desktopCapturer, screen } from 'electron'
+import { BrowserWindow, desktopCapturer, nativeImage, screen } from 'electron'
 import { findWindow } from './system'
 import { AI_NAME } from '../config'
 import type { Tool } from './tool'
 import { captureWindow, isWindows } from './windows'
 import { isMac, NOT_SUPPORTED } from './mac'
-import { parseRect, windowRect } from './pcinput'
-import { shots, type ShotMap } from './pcmap'
+import { listElements, parseRect, windowRect } from './pcinput'
+import { lists, parseElementBoxes, shots, type ShotMap } from './pcmap'
+import { drawMarks, legend, planMarks } from './marks'
 import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -130,7 +131,30 @@ async function matchWindow(query: string): Promise<{ id: string; name: string } 
   return { id: matches[0].id, name: matches[0].name }
 }
 
-async function oneWindow(query: string) {
+// Numbered boxes on a window's picture (marks.ts): the numbers are pc_click / pc_type `element` ids, so this
+// also becomes the latest element list, exactly as if pc_ui_elements had run. Apps that describe nothing
+// (games, canvases) or any failure: the plain picture, as before.
+async function markWindow(jpeg: Buffer, map: ShotMap | null, name: string, listing: Promise<{ found: boolean; text: string } | null>): Promise<{ jpeg: Buffer; legend?: string[] }> {
+  try {
+    const r = await listing
+    if (!map || !r?.found) return { jpeg }
+    const els = parseElementBoxes(r.text, 150) // same list and ids as pc_ui_elements without `find`
+    const marks = planMarks(els, map)
+    if (marks.length === 0) return { jpeg }
+    const img = nativeImage.createFromBuffer(jpeg)
+    const { width, height } = img.getSize()
+    if (width !== map.width || height !== map.height) return { jpeg }
+    const bmp = img.toBitmap() // BGRA on Windows
+    drawMarks(bmp, width, height, marks)
+    lists.set(name, els)
+    return { jpeg: nativeImage.createFromBitmap(bmp, { width, height }).toJPEG(JPEG_QUALITY), legend: legend(els, marks) }
+  } catch (err) {
+    console.warn(`[screen] no numbered boxes: ${err instanceof Error ? err.message : String(err)}`)
+    return { jpeg }
+  }
+}
+
+async function oneWindow(query: string, marks = true) {
   if (!isWindows && !isMac) return { ok: false as const, error: NOT_SUPPORTED }
   const ours = new Set(BrowserWindow.getAllWindows().map((w) => w.getMediaSourceId()))
   const list = async (thumbnailSize: { width: number; height: number }) =>
@@ -141,28 +165,39 @@ async function oneWindow(query: string) {
   if ('error' in m) return { ok: false as const, error: m.error }
   const { id, name } = m
   // Remember how the picture maps to the screen (pc_click on a point of it). Window rect = physical pixels.
-  const remember = async (imageWidth: number, imageHeight: number): Promise<void> => {
+  const remember = async (imageWidth: number, imageHeight: number): Promise<ShotMap | null> => {
     const rect = parseRect((await windowRect(name).catch(() => ({ rect: '' }))).rect)
-    if (rect) shots.set({ what: name, window: name, left: rect.left, top: rect.top, scale: imageWidth / rect.width, width: imageWidth, height: imageHeight })
+    if (!rect) return null
+    const map: ShotMap = { what: name, window: name, left: rect.left, top: rect.top, scale: imageWidth / rect.width, width: imageWidth, height: imageHeight }
+    shots.set(map)
+    return map
   }
-  const done = (jpeg: Buffer, size: string, how: string) => ({
+  const done = (jpeg: Buffer, size: string, how: string, legend?: string[]) => ({
     result: {
       ok: true as const,
       captured: `the window "${name}", ${size}`,
       how,
-      note: 'The screenshot of that window is attached as an image. It shows what is in that window right now (for a browser: the tab that is open in it).'
+      note: 'The screenshot of that window is attached as an image. It shows what is in that window right now (for a browser: the tab that is open in it).',
+      ...(legend
+        ? {
+            marked: `The picture has ${legend.length} numbered boxes on its controls. To click or type into one, use pc_click / pc_type with element = its number (exact, better than x, y). If the boxes hide something you need to read, take_screenshot again with marks: false.`,
+            elements: legend
+          }
+        : {})
     },
     attachments: attach(jpeg)
   })
 
   const file = join(tmpdir(), `dreamwalker-window-${process.pid}-${Date.now()}.jpg`)
+  // The window's controls are read WHILE it is captured (both take ~1 s).
+  const listing = isWindows && marks ? listElements(name, 150).catch(() => null) : Promise.resolve(null)
   try {
     // macOS: no PrintWindow; Electron's own window capture below does the job.
     const r = isWindows ? await captureWindow(name, file, WINDOW_BOX.width, WINDOW_BOX.height) : ({ error: 'failed' } as const)
     if (!('error' in r)) {
       const [w, h] = r.size.split('x').map(Number)
-      await remember(w, h)
-      return done(await readFile(file), r.size.replace('x', '×'), 'PrintWindow')
+      const m = await markWindow(await readFile(file), await remember(w, h), name, listing)
+      return done(m.jpeg, r.size.replace('x', '×'), 'PrintWindow', m.legend)
     }
     // Only claim "minimised" when Windows says so (never guess, PS A3).
     if (r.error === 'minimised') {
@@ -173,6 +208,7 @@ async function oneWindow(query: string) {
   } finally {
     await rm(file, { force: true })
   }
+  // ponytail: no boxes on this fallback picture: Electron's crop of the window may not match its rect exactly.
   const pictured = (await list(WINDOW_BOX)).find((s) => s.id === id)
   if (!pictured || pictured.thumbnail.isEmpty()) return { ok: false as const, error: `Found "${name}", but couldn't capture it.` }
   const size = pictured.thumbnail.getSize()
@@ -182,7 +218,7 @@ async function oneWindow(query: string) {
 
 /** A picture of one app's window (not ours), for a person: send_to_phone. */
 export async function windowJpeg(query: string): Promise<{ jpeg: Buffer; name: string }> {
-  const r = await oneWindow(query)
+  const r = await oneWindow(query, false) // a person gets the plain picture
   if (!('result' in r)) throw new Error(r.error)
   const a = r.attachments?.[0]
   if (!a) throw new Error(`Couldn't capture "${query}".`)
@@ -197,10 +233,15 @@ export const takeScreenshot: Tool = {
     'or program name, e.g. "Chrome", "VS Code", "report.docx"). Prefer one window when the user means a specific ' +
     'app or tab ("what\'s in this Chrome tab?", "read my VS Code error"): it is sharper and sends less of their ' +
     'desktop. Use it when the user asks what is on their screen, to explain an error, read something shown, or ' +
-    'check that an action really worked.',
+    'check that an action really worked. A window\'s picture comes with NUMBERED BOXES on its buttons, links and ' +
+    'boxes, listed in the result: click or type into one with pc_click / pc_type `element` = that number (exact), ' +
+    'not x, y. Apps without boxes (games, drawings): click by x, y in the picture.',
   parameters: {
     type: 'object',
-    properties: { window: { type: 'string', description: 'Optional: a window title or program name. Omit for the whole screen.' } }
+    properties: {
+      window: { type: 'string', description: 'Optional: a window title or program name. Omit for the whole screen.' },
+      marks: { type: 'boolean', description: 'Optional, default true: numbered boxes on a window\'s controls. false = a clean picture, if the boxes hide something.' }
+    }
   },
   risk: 'low',
   effect: 'upload', // sends a picture of your screen (or one window) to Google
@@ -212,7 +253,7 @@ export const takeScreenshot: Tool = {
       : `Take a screenshot of the main screen and send it to ${AI_NAME}`,
   async run(args) {
     const query = typeof args.window === 'string' ? args.window.trim() : ''
-    return query ? oneWindow(query) : wholeScreen()
+    return query ? oneWindow(query, args.marks !== false) : wholeScreen()
   }
 }
 

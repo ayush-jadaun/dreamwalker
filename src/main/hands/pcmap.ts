@@ -57,17 +57,42 @@ export interface UiElement {
 
 // The C# helper prints one element per line: type \t name \t left \t top \t width \t height \t enabled.
 export function parseElements(out: string, max = 150): UiElement[] {
-  const list: UiElement[] = []
+  return parseElementBoxes(out, max).map(({ left: _l, top: _t, width: _w, height: _h, ...e }) => e)
+}
+
+// The same list with each control's rectangle (physical pixels): the numbered boxes on a screenshot (marks.ts).
+export type BoxedElement = UiElement & { left: number; top: number; width: number; height: number }
+export function parseElementBoxes(out: string, max = 150): BoxedElement[] {
+  const list: BoxedElement[] = []
   for (const line of out.split(/\r?\n/)) {
     const f = line.split('\t')
     if (f.length < 7) continue
     const [type, name, l, t, w, h, en] = f
     const [left, top, width, height] = [l, t, w, h].map(Number)
     if (![left, top, width, height].every(Number.isFinite) || width < 2 || height < 2) continue
-    list.push({ id: list.length + 1, type, name: name.trim(), x: Math.round(left + width / 2), y: Math.round(top + height / 2), enabled: en === '1' })
+    list.push({ id: list.length + 1, type, name: name.trim(), x: Math.round(left + width / 2), y: Math.round(top + height / 2), enabled: en === '1', left, top, width, height })
     if (list.length >= max) break
   }
   return list
+}
+
+// The latest element list (pc_ui_elements, or a marked window screenshot): pc_click / pc_type ids refer to it.
+// nth = which of several same-named controls (press/focus find the control again by type + name + nth).
+export type Listed = UiElement & { nth: number }
+let lastListed: { title: string; items: Listed[] } | null = null
+export const lists = {
+  set: (title: string, items: UiElement[]): Listed[] => {
+    const seen = new Map<string, number>()
+    const numbered = items.map((e) => {
+      const k = `${e.type}|${e.name}`
+      const nth = seen.get(k) ?? 0
+      seen.set(k, nth + 1)
+      return { ...e, nth }
+    })
+    lastListed = { title, items: numbered }
+    return numbered
+  },
+  get: (): { title: string; items: Listed[] } | null => lastListed
 }
 
 // pc_ui_elements' `find`: the controls whose names contain the most of the given words, best first,

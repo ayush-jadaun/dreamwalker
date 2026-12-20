@@ -17,17 +17,12 @@ import { resolveWindowTitle } from './screen'
 import { isWindows } from './windows'
 import { isMac, NOT_SUPPORTED } from './mac'
 import { bringToFront, clickAt, focusElement, listElements, navigateTop, parseRect, selectAll, pressElement, scrollAt, typeText, whatIsAt, windowRect } from './pcinput'
-import { isRiskyName, matchElements, parseElements, shots, toPhysical, type UiElement } from './pcmap'
+import { isRiskyName, lists, matchElements, parseElements, shots, toPhysical, type Listed } from './pcmap'
 import type { Tool } from './tool'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const fail = (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) })
 
-// The latest element list: ids refer to it. nth = which of several same-named controls.
-interface Listed extends UiElement {
-  nth: number
-}
-let listed: { title: string; items: Listed[] } | null = null
 
 
 interface ClickTarget {
@@ -44,8 +39,9 @@ export function pcTools(): Tool[] {
 
   async function resolveClick(args: Record<string, unknown>): Promise<ClickTarget> {
     if (typeof args.element === 'number') {
+      const listed = lists.get()
       const el = listed?.items.find((e) => e.id === args.element)
-      if (!listed || !el) throw new Error('There is no such element: call pc_ui_elements first and use one of its ids.')
+      if (!listed || !el) throw new Error('There is no such element: call pc_ui_elements (or take_screenshot of the window) first and use one of its ids.')
       return { label: `"${el.name || el.type}" (${el.type}) in "${listed.title}"`, name: el.name, element: el, title: listed.title }
     }
     if (typeof args.x === 'number' && typeof args.y === 'number') {
@@ -102,14 +98,7 @@ export function pcTools(): Tool[] {
         const cap = find ? 1000 : 150
         const r = await listElements(title, cap)
         if (!r.found) return { ok: false, error: `Couldn't find the window "${title}".` }
-        const seen = new Map<string, number>()
-        const items: Listed[] = parseElements(r.text, cap).map((e) => {
-          const k = `${e.type}|${e.name}`
-          const nth = seen.get(k) ?? 0
-          seen.set(k, nth + 1)
-          return { ...e, nth }
-        })
-        listed = { title, items }
+        const items = lists.set(title, parseElements(r.text, cap))
         if (items.length === 0) {
           return { ok: true, window: title, elements: [], note: "This app doesn't describe its controls to Windows. Use take_screenshot of this window and pc_click with x, y." }
         }
@@ -132,8 +121,9 @@ export function pcTools(): Tool[] {
     name: 'pc_click',
     family: 'pc-control',
     description:
-      'Click something on the PC: `element` = an id from the latest pc_ui_elements (preferred, exact), or `x`, `y` = ' +
-      'a point in the latest take_screenshot picture. `right: true` for a right-click, `double: true` for a ' +
+      'Click something on the PC: `element` = an id from the latest pc_ui_elements, or the NUMBER on a box in the ' +
+      'latest window take_screenshot (preferred, exact); or `x`, `y` = a point in the latest take_screenshot picture ' +
+      '(only for things without a number). `right: true` for a right-click, `double: true` for a ' +
       'double-click. Afterwards, look again to see what happened.',
     parameters: {
       type: 'object',
@@ -183,7 +173,7 @@ export function pcTools(): Tool[] {
     name: 'pc_type',
     family: 'pc-control',
     description:
-      'Type text on the PC (any language). `element` = a text box id from pc_ui_elements to type into (preferred); ' +
+      'Type text on the PC (any language). `element` = a text box id from pc_ui_elements or a numbered box in a window screenshot (preferred); ' +
       'otherwise it types where the cursor is in `window` (or the window in front). `enter: true` presses Enter after ' +
       '(that may send or submit something, so it asks first). Typing into a box REPLACES what is in it (replace: false ' +
       'adds to it instead); text in documents (Word, Notepad) is never replaced.',
@@ -196,6 +186,7 @@ export function pcTools(): Tool[] {
     riskFor: (args) => (args.enter === true ? 'high' : 'low'),
     effect: 'write',
     describe(args) {
+      const listed = lists.get()
       const el = typeof args.element === 'number' ? listed?.items.find((e) => e.id === args.element) : undefined
       if (typeof args.element === 'number' && !el) throw new Error('There is no such element: call pc_ui_elements first.')
       const where = el ? ` into "${el.name || el.type}"` : str(args.window) ? ` in "${str(args.window)}"` : ''
@@ -208,6 +199,7 @@ export function pcTools(): Tool[] {
         // enter: true with no text = just press Enter (it typed a URL, then Enter alone failed, 2026-12-20).
         if (!text && args.enter !== true) return { ok: false, error: 'No text to type.' }
         if (text.length > 2000) return { ok: false, error: 'That is too much to type at once (max 2000 characters).' }
+        const listed = lists.get()
         const el = typeof args.element === 'number' ? listed?.items.find((e) => e.id === args.element) : undefined
         // "Search X on this (YouTube) window": YouTube's own box often isn't listed yet, so Gemini typed into the
         // browser's address bar and got a GOOGLE search (2026-10-21). On a YouTube window, words typed there
