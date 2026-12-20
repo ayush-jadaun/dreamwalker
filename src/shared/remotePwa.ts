@@ -2,9 +2,11 @@
 // the always-on relay (relay/server.ts), so the two can't drift apart. Only plain strings here.
 //
 // The page talks to whichever server served it, with relative URLs: /events (SSE, laptop -> phone),
-// POST /command, /confirm-reply, /contacts, /stop, /upload (phone -> laptop) and /dl/<id> (a file the
-// laptop sent). The pairing token comes from the QR code (#t=<token>) or is pasted once, and is kept in
-// localStorage. Behind the relay, a "laptop" event says whether the laptop is connected right now.
+// POST /command, /confirm-reply, /register-key, /contacts, /stop, /upload (phone -> laptop) and /dl/<id> (a
+// file the laptop sent). The pairing token comes from the QR code (#t=<token>) or is pasted once, and is kept
+// in localStorage. Behind the relay, a "laptop" event says whether the laptop is connected right now.
+// Approvals are signed: the phone makes an ECDSA P-256 key (WebCrypto, private part not extractable, kept in
+// IndexedDB), registers the public half with the laptop, and signs "<id>:<yes|no>:<nonce>" for each answer.
 
 export const PWA_HTML = /* html */ `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -76,7 +78,8 @@ function connect(){if(es)es.close();es=new EventSource(q("/events"))
   es.onerror=function(){dot.classList.remove("on")}
   es.onmessage=function(e){var m;try{m=JSON.parse(e.data)}catch(x){return}
     if(m.type==="presence"){applyPresence(m.presence);return}
-    if(m.type==="laptop"){setLaptop(m.online);return}
+    if(m.type==="laptop"){setLaptop(m.online);if(m.online)register();return}
+    if(m.type==="revoked"){unpair();return}
     if(m.type==="audio"){if(voice){ensureAudio();playChunk(m.b64)}return}
     if(m.type==="audio-stop"){stopAudio();return}
     if(m.type==="reply"){if(!reply)reply=row("orbi","<span></span>").firstChild;reply.textContent+=m.text;log.scrollTop=log.scrollHeight;return}
@@ -91,15 +94,36 @@ function askConfirm(m){reply=null
   d.innerHTML="⚠️ <b>Orbi wants to:</b> "+esc(m.summary)+' <small>('+esc(m.risk||"")+')</small><div class="btns"><button>Allow</button><button class="grey">Deny</button></div>'
   var b=d.querySelectorAll("button")
   var answer=function(a){if(d.dataset.answered)return;d.dataset.answered="1";d.textContent=(a?"✓ allowed: ":"✕ denied: ")+m.summary
-    post("/confirm-reply",{id:m.id,approve:a}).catch(function(){d.textContent+=" (couldn't reach the laptop)"})}
+    sign(m,a).then(function(sig){return post("/confirm-reply",{id:m.id,approve:a,sig:sig})}).catch(function(){d.textContent+=" (couldn't reach the laptop)"})}
   b[0].onclick=function(){answer(true)};b[1].onclick=function(){answer(false)}
   if(navigator.vibrate)navigator.vibrate([80,60,80])}
 var started=false
 function start(){$("gate").hidden=true;$("orbiwrap").hidden=false;log.hidden=false;$("f").hidden=false;$("chips").hidden=false;setVoice(voice);connect();if(!started)startOrbi();started=true;chips();checkCode()}
 // A wrong or old pairing code only shows as a dead connection: ask once, and if it's refused, go back to pairing.
-function checkCode(){fetch(q("/ping")).then(function(r){if(r.ok)return r.json().then(function(j){if(j.unknown)row("ev","No laptop has used this pairing code lately. If Orbi is running, scan the QR code on the laptop again.")});if(r.status===401){if(es)es.close();store.set("dw.token","");token="";
+function checkCode(){fetch(q("/ping")).then(function(r){if(r.ok)return r.json().then(function(j){if(j.unknown)row("ev","No laptop has used this pairing code lately. If Orbi is running, scan the QR code on the laptop again.")});if(r.status===401)unpair()}).catch(function(){})}
+// Also when the laptop made a new code (Reset on the laptop): this one no longer works.
+function unpair(){if(es)es.close();store.set("dw.token","");token=""
   $("gate").hidden=false;$("orbiwrap").hidden=true;log.hidden=true;$("f").hidden=true;$("chips").hidden=true
-  $("tok").value="";$("tok").placeholder="that code was wrong: scan the QR code again"}}).catch(function(){})}
+  $("tok").value="";$("tok").placeholder="that code was wrong: scan the QR code again"}
+// This phone's approval key: made once, the private half never leaves WebCrypto. No WebCrypto or IndexedDB
+// (an old browser, a private tab, plain http): answers go unsigned, the laptop ignores them, so answer there.
+var keyP=null
+function deviceKey(){if(keyP)return keyP
+  keyP=new Promise(function(ok){
+    if(!window.crypto||!crypto.subtle||!window.indexedDB)return ok(null)
+    var rq=indexedDB.open("dw",1);rq.onupgradeneeded=function(){rq.result.createObjectStore("k")};rq.onerror=function(){ok(null)}
+    rq.onsuccess=function(){var db=rq.result,g=db.transaction("k").objectStore("k").get("device");g.onerror=function(){ok(null)}
+      g.onsuccess=function(){if(g.result)return ok(g.result)
+        crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]).then(function(kp){
+          var t=db.transaction("k","readwrite");t.objectStore("k").put(kp,"device");t.oncomplete=function(){ok(kp)};t.onerror=function(){ok(kp)}
+        }).catch(function(){ok(null)})}}})
+  return keyP}
+function b64(buf){var a=new Uint8Array(buf),s="";for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s)}
+var warned=false
+function register(){deviceKey().then(function(k){if(!k){if(!warned)row("ev","This browser can't sign approvals, so answer Orbi's questions on the laptop.");warned=true;return}
+  return crypto.subtle.exportKey("spki",k.publicKey).then(function(spki){return post("/register-key",{key:b64(spki)})})}).catch(function(){})}
+function sign(m,a){return deviceKey().then(function(k){if(!k)return null
+  return crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},k.privateKey,new TextEncoder().encode(m.id+":"+(a?"yes":"no")+":"+m.nonce)).then(b64)}).catch(function(){return null})}
 $("pair").onclick=function(){var t=$("tok").value.trim();var mm=/t=([A-Za-z0-9_-]+)/.exec(t);if(mm)t=mm[1];if(!t)return;token=t;store.set("dw.token",t);start()}
 var QUICK=["Open Docker Desktop","Send me the newest file in my Downloads","What's open on my laptop?","Take a screenshot and send it to me","Lock my laptop"]
 function chips(){var c=$("chips");c.innerHTML="";QUICK.forEach(function(t){var b=document.createElement("button");b.type="button";b.textContent=t;b.onclick=function(){sendCmd(t)};c.appendChild(b)})}

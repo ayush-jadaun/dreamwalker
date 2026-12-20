@@ -13,7 +13,7 @@
 // Transport: SSE (laptop -> phone push) + POST (phone -> laptop). No WebSocket library, no APK.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, extname } from 'node:path'
 import { PWA_HTML, PWA_ICON, PWA_MANIFEST, PWA_SERVICE_WORKER } from '../shared/remotePwa.ts'
@@ -23,6 +23,7 @@ export interface RemoteStatus {
   relayOnline: boolean // the laptop's stream to the relay is open right now
   localPort: number | null // the local server's port, if it's listening
   phones: number // phones that opened the remote since the relay connection began (best effort)
+  paired: number // phones whose approval key this laptop trusts (signed confirmations)
 }
 
 export interface PhoneBridge {
@@ -41,6 +42,8 @@ export interface PhoneBridge {
   token: string
   readonly status: RemoteStatus
   stop(): void
+  /** The pairing code was replaced: tell the phones on this code to pair again, then stop. */
+  revoke(): Promise<void>
 }
 
 export interface BridgeOptions {
@@ -52,11 +55,14 @@ export interface BridgeOptions {
   onStatus?: (status: RemoteStatus) => void
   relayUrl?: string | null
   port?: number | null // null = no local server
+  keys?: string[] // the paired phones' public keys (base64 SPKI), saved with the pairing code
+  onKeys?: (keys: string[]) => void // a new phone registered its key: save the list
 }
 
 export const MAX_SEND_BYTES = 50 * 1024 * 1024
 const MAX_BODY = 2 * 1024 * 1024
 const MAX_UPLOAD = 25 * 1024 * 1024
+const MAX_PAIRED = 10 // phones per pairing code; reset the code to start over
 
 const MIME: Record<string, string> = {
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -81,7 +87,13 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
   const token = opts.token
   const relay = opts.relayUrl ? opts.relayUrl.replace(/\/+$/, '') : null
-  const status: RemoteStatus = { relay, relayOnline: false, localPort: null, phones: 0 }
+  // Approval keys of the phones that paired with this code (trust on first use; a new code forgets them).
+  const keys = new Map<string, KeyObject>()
+  for (const k of opts.keys ?? []) {
+    const key = phoneKey(k)
+    if (key) keys.set(k, key)
+  }
+  const status: RemoteStatus = { relay, relayOnline: false, localPort: null, phones: 0, paired: keys.size }
   const setStatus = (patch: Partial<RemoteStatus>): void => {
     Object.assign(status, patch)
     opts.onStatus?.({ ...status })
@@ -89,7 +101,7 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
 
   const clients = new Set<ServerResponse>() // phones on the LOCAL server
   const files = new Map<string, { name: string; mime: string; buf: Buffer }>() // for the local server
-  const confirms = new Map<string, (approved: boolean) => void>() // open phone confirmations, by id
+  const confirms = new Map<string, { nonce: string; settle: (approved: boolean) => void }>() // open phone confirmations, by id
   let stopped = false
   let live: AbortController | null = null // the relay stream now open
 
@@ -100,8 +112,41 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
     bridge.commandActive = true
     opts.onCommand(text)
   }
+  // An answer counts only if a paired phone signed it: "<id>:<yes|no>:<nonce>", the nonce fresh per question.
+  // Anyone else who has the code (or the relay itself) can't approve, and an old answer can't be replayed.
   function confirmReply(body: Record<string, unknown>): void {
-    confirms.get(String(body.id))?.(body.approve === true)
+    const open = confirms.get(String(body.id))
+    if (!open) return
+    const approve = body.approve === true
+    const sig = typeof body.sig === 'string' ? Buffer.from(body.sig, 'base64') : null
+    const data = Buffer.from(`${String(body.id)}:${approve ? 'yes' : 'no'}:${open.nonce}`)
+    const signed =
+      sig !== null &&
+      [...keys.values()].some((key) => {
+        try {
+          return verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, sig)
+        } catch {
+          return false
+        }
+      })
+    if (!signed) {
+      // Treated as no answer: the question stays open (laptop or timeout decides).
+      console.warn('[remote] ignored a confirmation answer that no paired phone signed')
+      push({ type: 'event', msg: "that answer wasn't signed by a paired phone, so it didn't count: answer on the laptop, or scan the QR code again" })
+      return
+    }
+    open.settle(approve)
+  }
+  function registerKey(body: Record<string, unknown>): void {
+    const k = typeof body.key === 'string' ? body.key : ''
+    if (keys.has(k)) return
+    const key = phoneKey(k)
+    if (!key) return
+    if (keys.size >= MAX_PAIRED) return console.warn('[remote] too many phones paired: reset the pairing code')
+    keys.set(k, key)
+    console.log(`[remote] a phone paired (${keys.size} now)`)
+    opts.onKeys?.([...keys.keys()])
+    setStatus({ paired: keys.size })
   }
   function contacts(body: Record<string, unknown>): number {
     const raw = body.contacts
@@ -174,6 +219,8 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
         return command(body)
       case 'confirm-reply':
         return confirmReply(body)
+      case 'register-key':
+        return registerKey(body)
       case 'contacts':
         return void contacts(body)
       case 'stop':
@@ -290,6 +337,7 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
     },
     askConfirm(summary, risk, signal, timeoutMs = 60_000) {
       const id = randomBytes(6).toString('hex')
+      const nonce = randomBytes(16).toString('hex') // the phone signs it with its answer
       return new Promise<boolean>((resolve) => {
         const settle = (approved: boolean, by: 'phone' | 'laptop' | 'timeout'): void => {
           if (!confirms.delete(id)) return // already answered (reply raced the timeout)
@@ -301,10 +349,10 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
         const onAbort = (): void => settle(false, 'laptop') // answered on the laptop: close it on the phone
         const timer = setTimeout(() => settle(false, 'timeout'), timeoutMs)
         timer.unref()
-        confirms.set(id, (approved) => settle(approved, 'phone'))
+        confirms.set(id, { nonce, settle: (approved) => settle(approved, 'phone') })
         if (signal?.aborted) return settle(false, 'laptop')
         signal?.addEventListener('abort', onAbort)
-        push({ type: 'confirm', id, summary, risk })
+        push({ type: 'confirm', id, summary, risk, nonce })
       })
     },
     sendAudio: (pcm) => push({ type: 'audio', b64: Buffer.from(pcm).toString('base64') }),
@@ -313,6 +361,21 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
       stopped = true
       live?.abort()
       server?.close()
+      server?.closeAllConnections() // open phone streams too: off means off
+    },
+    async revoke() {
+      // Phones on this code go back to "scan the QR code again". Sent straight away, not batched: we stop next.
+      const line = `data: ${JSON.stringify({ type: 'revoked' })}\n\n`
+      for (const res of clients) res.end(line)
+      if (relay && status.relayOnline) {
+        await fetch(`${relay}/laptop/push`, {
+          method: 'POST',
+          headers: { ...auth, 'content-type': 'application/json' },
+          body: JSON.stringify({ events: [{ type: 'revoked' }] }),
+          signal: AbortSignal.timeout(5_000)
+        }).catch(() => {})
+      }
+      bridge.stop()
     }
   }
 
@@ -395,6 +458,10 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
         confirmReply(await readJson(req))
         return reply(res, 200, { ok: true })
       }
+      if (p === '/register-key') {
+        registerKey(await readJson(req))
+        return reply(res, 200, { ok: true })
+      }
       if (p === '/stop') {
         opts.onStop?.()
         return reply(res, 200, { ok: true })
@@ -434,4 +501,15 @@ export function startPhoneBridge(opts: BridgeOptions): PhoneBridge {
   if (relay) void relayLoop()
 
   return bridge
+}
+
+// A phone's approval key: an ECDSA P-256 public key (WebCrypto's SPKI export, base64). Anything else: null.
+function phoneKey(b64: string): KeyObject | null {
+  if (!b64 || b64.length > 400) return null
+  try {
+    const key = createPublicKey({ key: Buffer.from(b64, 'base64'), format: 'der', type: 'spki' })
+    return key.asymmetricKeyDetails?.namedCurve === 'prime256v1' ? key : null
+  } catch {
+    return null
+  }
 }

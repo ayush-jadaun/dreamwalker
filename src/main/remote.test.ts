@@ -1,7 +1,7 @@
 // The phone remote end to end: the real relay (relay/server.ts) on a free port, the real laptop bridge
 // (phoneBridge.ts) dialling out to it, and a fake phone using the same HTTP calls as the PWA.
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, webcrypto } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -49,6 +49,13 @@ function phone(): { events: Record<string, unknown>[]; close: () => void } {
 const post = (path: string, body: unknown, t = token) =>
   fetch(q(path, t), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
+// The phone's approval key, as the PWA makes it (WebCrypto ECDSA P-256, private half not extractable).
+const subtle = webcrypto.subtle
+const newKey = (): Promise<webcrypto.CryptoKeyPair> => subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
+const spki = async (k: webcrypto.CryptoKeyPair): Promise<string> => Buffer.from(await subtle.exportKey('spki', k.publicKey)).toString('base64')
+const sign = async (k: webcrypto.CryptoKeyPair, id: unknown, approve: boolean, nonce: unknown): Promise<string> =>
+  Buffer.from(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k.privateKey, new TextEncoder().encode(`${String(id)}:${approve ? 'yes' : 'no'}:${String(nonce)}`))).toString('base64')
+
 describe('phone remote through the relay', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dw-remote-'))
   const commands: string[] = []
@@ -56,6 +63,8 @@ describe('phone remote through the relay', () => {
   let stops = 0
   let bridge: PhoneBridge
   let p: ReturnType<typeof phone>
+  let key: webcrypto.CryptoKeyPair
+  let saved: string[] = [] // what the bridge asked to save in remote.json
 
   before(async () => {
     bridge = startPhoneBridge({
@@ -63,6 +72,7 @@ describe('phone remote through the relay', () => {
       relayUrl: base,
       port: null,
       onCommand: (t) => commands.push(t),
+      onKeys: (keys) => (saved = keys),
       onStop: () => stops++,
       onUpload: async (name, data) => {
         uploads.push({ name, data })
@@ -72,6 +82,7 @@ describe('phone remote through the relay', () => {
     await waitFor(() => bridge.status.relayOnline, 'the laptop to connect')
     p = phone()
     await waitFor(() => p.events.find((e) => e.type === 'laptop'), 'laptop status')
+    key = await newKey()
   })
   after(() => {
     p.close()
@@ -110,10 +121,20 @@ describe('phone remote through the relay', () => {
     assert.equal(replies.map((r) => r.text).join(''), Array.from({ length: 30 }, (_, i) => `${i} `).join(''))
   })
 
-  it('a confirmation answered on the phone', async () => {
+  it('the phone registers its approval key (trust on first use), and only a real P-256 key', async () => {
+    assert.equal(bridge.status.paired, 0)
+    await post('/register-key', { key: 'not a key' })
+    await post('/register-key', { key: await spki(key) })
+    await post('/register-key', { key: await spki(key) }) // again (every reconnect): still one phone
+    await waitFor(() => bridge.status.paired === 1, 'the key')
+    assert.deepEqual(saved, [await spki(key)])
+  })
+
+  it('a confirmation answered on the phone, signed', async () => {
     const asked = bridge.askConfirm('Delete notes.txt', 'high')
     const card = await waitFor(() => p.events.find((e) => e.type === 'confirm' && e.summary === 'Delete notes.txt'), 'the question')
-    await post('/confirm-reply', { id: card.id, approve: true })
+    assert.match(String(card.nonce), /^[a-f0-9]{32}$/)
+    await post('/confirm-reply', { id: card.id, approve: true, sig: await sign(key, card.id, true, card.nonce) })
     assert.equal(await asked, true)
     const closed = await waitFor(() => p.events.find((e) => e.type === 'confirm-close' && e.id === card.id), 'the card to close')
     assert.equal(closed.by, 'phone')
@@ -128,6 +149,34 @@ describe('phone remote through the relay', () => {
     const closed = await waitFor(() => p.events.find((e) => e.type === 'confirm-close' && e.id === card.id), 'the card to close')
     assert.equal(closed.by, 'laptop') // the phone says "answered on the laptop", not "Orbi didn't do it"
     await post('/confirm-reply', { id: card.id, approve: true }) // too late: ignored
+  })
+
+  it('unsigned, wrongly signed or replayed answers are ignored (no answer), a good one still counts', async () => {
+    const asked = bridge.askConfirm('Wipe the D drive', 'high', undefined, 3000)
+    const card = await waitFor(() => p.events.find((e) => e.type === 'confirm' && e.summary === 'Wipe the D drive'), 'the question')
+    const stranger = await newKey() // someone with the pairing code, but not a paired phone
+    const old = p.events.find((e) => e.type === 'confirm' && e.summary === 'Delete notes.txt')!
+    for (const bad of [
+      { id: card.id, approve: true },
+      { id: card.id, approve: true, sig: 'AAAA' },
+      { id: card.id, approve: true, sig: await sign(stranger, card.id, true, card.nonce) },
+      { id: card.id, approve: true, sig: await sign(key, card.id, false, card.nonce) }, // signed "no", sent "yes"
+      { id: card.id, approve: true, sig: await sign(key, card.id, true, old.nonce) } // an old nonce
+    ]) {
+      assert.equal((await post('/confirm-reply', bad)).status, 200) // the relay forwards it; the laptop ignores it
+    }
+    await waitFor(() => p.events.filter((e) => e.type === 'event' && /wasn't signed/.test(String(e.msg))).length >= 5, 'the phone told')
+    assert.ok(!p.events.some((e) => e.type === 'confirm-close' && e.id === card.id)) // still open
+    // A signed "no" counts as a no.
+    await post('/confirm-reply', { id: card.id, approve: false, sig: await sign(key, card.id, false, card.nonce) })
+    assert.equal(await asked, false)
+    assert.equal((await waitFor(() => p.events.find((e) => e.type === 'confirm-close' && e.id === card.id), 'closed')).by, 'phone')
+  })
+
+  it('a paired key from remote.json is trusted after a restart', async () => {
+    const b = startPhoneBridge({ token: 'R'.repeat(40), relayUrl: null, port: null, keys: [await spki(key), 'junk'], onCommand: () => {} })
+    assert.equal(b.status.paired, 1)
+    b.stop()
   })
 
   it('an unanswered confirmation is a no', async () => {
@@ -241,6 +290,33 @@ describe('phone remote through the relay', () => {
     await waitFor(() => p.events.find((e) => e.type === 'laptop' && e.online === true), 'online again')
     assert.equal((await post('/command', { text: 'after the drop' })).status, 200)
     await waitFor(() => commands.includes('after the drop'), 'a command after the drop')
+  })
+
+  it('a new pairing code cuts off the old phones: told to pair again, and their commands go nowhere', async () => {
+    const before = commands.length
+    const revoke = bridge.revoke()
+    await revoke
+    await waitFor(() => p.events.find((e) => e.type === 'revoked'), 'the old phone told to pair again')
+    const fresh = randomBytes(24).toString('base64url')
+    const got: string[] = []
+    bridge = startPhoneBridge({ token: fresh, keys: [], relayUrl: base, port: null, onCommand: (t) => got.push(t) })
+    await waitFor(() => bridge.status.relayOnline, 'the laptop on the new code')
+    assert.equal(bridge.status.paired, 0) // the old keys are forgotten
+    assert.equal((await post('/command', { text: 'old code' })).status, 503) // the old room has no laptop now
+    assert.equal((await post('/command', { text: 'new code' }, fresh)).status, 200)
+    await waitFor(() => got.includes('new code'), 'a command on the new code')
+    assert.equal(commands.length, before)
+    assert.ok(!got.includes('old code'))
+    // A phone that opens later on the old code still learns it (kept in the room's history).
+    const late = phone()
+    await waitFor(() => late.events.find((e) => e.type === 'revoked'), 'a late phone told too')
+    late.close()
+    bridge.stop()
+    // Back on the first code, for the last test.
+    bridge = startPhoneBridge({ token, relayUrl: base, port: null, onCommand: (t) => commands.push(t) })
+    await waitFor(() => bridge.status.relayOnline, 'the laptop back on the first code')
+    await waitFor(() => p.events.at(-1)?.type === 'laptop' && p.events.at(-1)?.online === true, 'the phone sees it')
+    p.events.length = 0
   })
 
   it('when the laptop goes away, the phone is told and commands say so', async () => {

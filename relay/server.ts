@@ -61,8 +61,9 @@ const sse = (res: ServerResponse, obj: unknown): void => {
 
 function toPhones(r: Room, obj: { type?: unknown; [k: string]: unknown }): void {
   const json = JSON.stringify(obj)
-  // Keep what a phone opened later would want to see; never audio, never open questions.
-  const kept = obj.type === 'file-ready' || obj.type === 'event' || obj.type === 'reply' || obj.type === 'turn-end'
+  // Keep what a phone opened later would want to see; never audio, never open questions. 'revoked' too: a
+  // phone that was away when the code was reset still learns it must pair again.
+  const kept = obj.type === 'file-ready' || obj.type === 'event' || obj.type === 'reply' || obj.type === 'turn-end' || obj.type === 'revoked'
   const line = kept ? `id: ${++seq}\ndata: ${json}\n\n` : `data: ${json}\n\n`
   for (const p of r.phones) p.write(line)
   if (kept) {
@@ -240,7 +241,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     })
     return void res.end(f.buf)
   }
-  if (req.method === 'POST' && ['/command', '/confirm-reply', '/contacts', '/stop'].includes(path)) {
+  if (req.method === 'POST' && ['/command', '/confirm-reply', '/register-key', '/contacts', '/stop'].includes(path)) {
     const body = await readJson(req)
     if (!r.laptop) return json(res, 503, { ok: false, error: 'Your laptop is offline (asleep, no internet, or Orbi is closed).' })
     toLaptop(r, { type: path.slice(1), body })
