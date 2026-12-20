@@ -2,6 +2,7 @@
 
 Four stories. Follow each step on the diagram in `docs/guide/03-architecture.md`.
 
+> On Azure (DREAMWALKER_AI=azure) the steps are the same; the messages differ (see build-log/14-azure.md).
 > Protocol details (message names, audio formats) are what the Gemini Live API uses as far as we
 > know today. We confirm them against the real SDK docs on day 1 of phase 1.
 

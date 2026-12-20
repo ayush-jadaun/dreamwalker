@@ -1,5 +1,8 @@
 # Build log 5 — M1 part 2: surviving connection drops (PS B6)
 
+> This entry is about the **Gemini** link. Azure's realtime API has no session resumption; how the Azure
+> link survives drops (and what is weaker) is in [14-azure.md](14-azure.md).
+
 PS B6: *"The communion continues without interruption when the connection to the oracle is renewed
 or lost. The master hears no gap and no repeated replies, and every ritual that was already running
 finishes correctly."*

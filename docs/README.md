@@ -37,6 +37,7 @@ docs/
 | 12 | [build-log/12-pc-control.md](build-log/12-pc-control.md) | Controlling the PC: UI Automation, clicks, typing | Accessibility trees, DPI, long-running helpers |
 | 11 | [build-log/11-phone.md](build-log/11-phone.md) | The phone over adb | Shell quoting, discovery, verify, retry rule |
 | 10 | [build-log/10-home-memory.md](build-log/10-home-memory.md) | Home (design v2), sections, Ctrl K, memory across days | Honest UI data, trusted confirmations, background summaries |
+| 14 | [build-log/14-azure.md](build-log/14-azure.md) | Azure OpenAI as the AI provider (voice + text jobs) | Provider switch, rebuilding context without resumption, WHEN_IDLE without the flag, resampling |
 | 9 | [build-log/09-ui.md](build-log/09-ui.md) | The new UI: companion face, Home console, themes | Derived state in one place, upserts, click-through windows, canvas DPR, supply-chain checks |
 
 ### 3. Supporting material

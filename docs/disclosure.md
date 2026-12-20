@@ -6,7 +6,8 @@ the final README copies it.
 ## Runtime libraries (shipped in the app)
 | Library | Version | License | What for |
 |---|---|---|---|
-| `@google/genai` | 2.30.0 | Apache-2.0 | Gemini Live API (voice) and the search/document calls |
+| `@google/genai` | 2.30.0 | Apache-2.0 | Gemini Live API (voice) and the search/document calls (Gemini provider) |
+| Azure OpenAI realtime + Responses APIs | web APIs | Azure terms | Voice and text jobs on the Azure provider, over Node's built-in WebSocket and fetch (no package) |
 | `sherpa-onnx-node` | 1.13.8 | Apache-2.0 | On-device wake word, and spoken "yes, go ahead" / "no, cancel" answers to confirmations (keyword spotting) |
 | `docx` | 9.13.0 | MIT | Writes Word documents (`create_document`) |
 | `pptxgenjs` | 4.0.1 | MIT | Writes PowerPoint decks (`create_document`) |
@@ -35,4 +36,4 @@ Electron, electron-vite, Vite, `@vitejs/plugin-react`, TypeScript, `@types/*`.
 |---|---|
 | Claude Code (Claude Opus) | Pair-programming: wrote and tested code with Arnav, wrote these docs |
 | Claude Design | Designed the companion face (states, tool morphs) and the Home screen. Its handoff is in `docs/design/companion-handoff/`; the face renderer is a TypeScript port of its reference code |
-| Gemini Live (`gemini-3.8-live`) and Gemini Flash | The assistant's brain at runtime (that's the product, per the PS) |
+| Azure OpenAI `gpt-realtime-2.1` and `gpt-5.4-mini`, or Gemini Live (`gemini-3.8-live`) and Gemini Flash | The assistant's brain at runtime (that's the product, per the PS) |

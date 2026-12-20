@@ -8,6 +8,7 @@
     "models": "node scripts/fetch-models.mjs",
     "tools": "node scripts/fetch-tools.mjs",
     "dev": "electron-vite dev",
+    "smoke:azure": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/smoke/register.mjs scripts/smoke/azure-smoke.ts",
     "dev:watch": "electron-vite dev --watch",
     "build": "electron-vite build",
     "start": "electron-vite preview",
