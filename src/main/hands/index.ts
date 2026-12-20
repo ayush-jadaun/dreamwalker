@@ -10,6 +10,7 @@ import { KEY_TOOLS } from './keys'
 import { createDocument } from './office'
 import { pcTools } from './pc'
 import { SCREEN_TOOLS } from './screen'
+import { SETTINGS_TOOLS } from './settings'
 import { SHELL_TOOLS } from './shell'
 import { SYSTEM_TOOLS } from './system'
 import type { Tool } from './tool'
@@ -21,6 +22,7 @@ import { GOOGLE_TOOLS } from '../google/tools'
 const BUILT_IN: Tool[] = [
   ...SYSTEM_TOOLS,
   ...KEY_TOOLS,
+  ...SETTINGS_TOOLS,
   ...pcTools(),
   ...CLIPBOARD_TOOLS,
   ...FILE_TOOLS,

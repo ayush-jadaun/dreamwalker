@@ -135,6 +135,9 @@ export function systemInstruction(agentName: string): string {
     'open_file to show it. For documents that need fresh',
     'facts from the web (prices, comparisons, news), use start_research instead: it works in the background.',
     'Use clicking and typing only when no direct tool fits.',
+    // Clicking through the Settings app with screenshots was slow and missed (2026-12-21).
+    'For Windows Settings, never click through the Settings app: open_settings_page opens any page directly, and',
+    'get_windows_setting / set_windows_setting read and change dark mode, Wi-Fi, Bluetooth and the sound output.',
     // The extension reads the real page and clicks by element; screenshots + pc_ui_elements guessed (2026-12-20).
     'For anything in a web page (logins, forms, reading, clicking links), use browser_read, then browser_click /',
     'browser_type with its ids, and browser_tabs for tabs: exact, and they wait for pages to load. Use pc_ui_elements',
