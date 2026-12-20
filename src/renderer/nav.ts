@@ -12,6 +12,7 @@ export type Sub =
   | 'permissions'
   | 'privacy'
   | 'general'
+  | 'memory'
   | 'diagnostics'
 
 export interface Route {
@@ -52,6 +53,7 @@ export const SECTIONS: Array<{ id: Section; label: string; subs: Array<{ id: Sub
     label: 'Settings',
     subs: [
       { id: 'general', label: 'Settings' },
+      { id: 'memory', label: 'Memory' },
       { id: 'diagnostics', label: 'Diagnostics' }
     ]
   }

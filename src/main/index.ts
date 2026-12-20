@@ -1,7 +1,7 @@
 // MAIN PROCESS: the Node.js side. Exactly one of these runs. It has full OS access.
 // Later the Link, Brain, Gatekeeper, Hands and Ledger all live under src/main/.
 
-import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, powerSaveBlocker, session } from 'electron'
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, powerSaveBlocker, session, shell } from 'electron'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,6 +24,7 @@ import {
   type ToolInfo,
   type TranscriptPiece,
   type RemoteInfo,
+  type MemoryInfo,
   type RoutineInfo,
   type WakeStatus
 } from '../shared/ipc'
@@ -1591,6 +1592,25 @@ function registerIpc(): void {
     return value
   }
   ipcMain.handle(IPC.listRoutines, (): RoutineInfo[] => routines.all())
+  // Memory page.
+  ipcMain.handle(IPC.getMemory, (): MemoryInfo => ({ facts: facts().list(), note: memoryNote, auto: settings.memory, folder: app.getPath('userData') }))
+  ipcMain.handle(IPC.addFact, (_event, fact: unknown) => runUiTool('remember', { fact: text(fact) }))
+  ipcMain.handle(IPC.forgetFact, (_event, id: unknown) => runUiTool('forget', { id: Number(id) }))
+  ipcMain.handle(IPC.editFact, (_event, id: unknown, fact: unknown) => {
+    try {
+      facts().update(Number(id), text(fact))
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) }
+    }
+  })
+  ipcMain.handle(IPC.clearMemoryNote, () => {
+    memoryNote = ''
+    try {
+      writeFileSync(memoryCacheFile(), JSON.stringify({ notes: {} }))
+    } catch {}
+  })
+  ipcMain.handle(IPC.openMemoryFolder, () => void shell.openPath(app.getPath('userData')))
   ipcMain.handle(IPC.saveRoutine, (_event, name: unknown, steps: unknown) => {
     if (!Array.isArray(steps) || steps.length > 50) throw new Error('expected a list of steps')
     return runUiTool('save_routine', { name: text(name), steps: steps.map(text) })

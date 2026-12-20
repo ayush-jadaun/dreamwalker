@@ -70,6 +70,12 @@ const api: DreamwalkerApi = {
   onStartTalking: (callback) => subscribe(IPC.startTalking, callback),
 
   listRoutines: () => ipcRenderer.invoke(IPC.listRoutines),
+  getMemory: () => ipcRenderer.invoke(IPC.getMemory),
+  addFact: (text) => ipcRenderer.invoke(IPC.addFact, text),
+  editFact: (id, text) => ipcRenderer.invoke(IPC.editFact, id, text),
+  forgetFact: (id) => ipcRenderer.invoke(IPC.forgetFact, id),
+  clearMemoryNote: () => ipcRenderer.invoke(IPC.clearMemoryNote),
+  openMemoryFolder: () => ipcRenderer.invoke(IPC.openMemoryFolder),
   saveRoutine: (name, steps) => ipcRenderer.invoke(IPC.saveRoutine, name, steps),
   deleteRoutine: (name) => ipcRenderer.invoke(IPC.deleteRoutine, name),
   watchScreen: (condition, minutes) => ipcRenderer.invoke(IPC.watchScreen, condition, minutes)

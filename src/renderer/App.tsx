@@ -22,6 +22,7 @@ import { LedgerPage } from './pages/LedgerPage'
 import { PermissionsPage } from './pages/PermissionsPage'
 import { PhonePage } from './pages/PhonePage'
 import { PrivacyPage } from './pages/PlaceholderPages'
+import { MemoryPage } from './pages/MemoryPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { TasksPage } from './pages/TasksPage'
 import { CommandPalette } from './shell/CommandPalette'
@@ -322,6 +323,7 @@ export function App() {
           {route.sub === 'permissions' && <PermissionsPage settings={s.settings} />}
           {route.sub === 'privacy' && <PrivacyPage refusedThisWeek={stats?.refusedThisWeek ?? 0} />}
           {route.sub === 'general' && <SettingsPage settings={s.settings} wake={s.wake} />}
+          {route.sub === 'memory' && <MemoryPage version={s.ledgerVersion} />}
           {route.sub === 'diagnostics' && <DiagnosticsPage s={s} />}
         </main>
       )}

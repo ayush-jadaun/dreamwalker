@@ -57,6 +57,16 @@ export class FactStore {
     }
     return gone
   }
+  update(id: number, text: string): Fact {
+    const f = this.facts.find((x) => x.id === id)
+    if (!f) throw new Error('That fact is gone.')
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, MAX_FACT_CHARS)
+    if (!clean) throw new Error('A fact can\'t be empty (forget it instead).')
+    f.text = clean
+    f.at = Date.now()
+    this.save()
+    return f
+  }
   restore(facts: Fact[]): void {
     for (const f of facts) if (!this.facts.some((x) => x.id === f.id)) this.facts.push(f)
     this.facts.sort((a, b) => a.id - b.id)

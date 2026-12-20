@@ -86,7 +86,14 @@ export const IPC = {
   listRoutines: 'routines:list',
   saveRoutine: 'routines:save', // runs save_routine
   deleteRoutine: 'routines:delete', // runs delete_routine
-  watchScreen: 'watch:start' // runs watch_screen (asks first: high risk). Stop = cancelTask.
+  watchScreen: 'watch:start', // runs watch_screen (asks first: high risk). Stop = cancelTask.
+  // Memory page: remembered facts (add/forget run remember/forget; edit is direct) and the automatic notes.
+  getMemory: 'memory:get',
+  addFact: 'memory:add', // runs remember
+  editFact: 'memory:edit',
+  forgetFact: 'memory:forget', // runs forget
+  clearMemoryNote: 'memory:clear-note',
+  openMemoryFolder: 'memory:open-folder'
 } as const
 
 export interface SystemInfo {
@@ -360,6 +367,14 @@ export interface ToolInfo {
   effect: 'read' | 'write' | 'upload'
 }
 
+// What the Memory page shows (main/hands/remember.ts + main/memory.ts).
+export interface MemoryInfo {
+  facts: Array<{ id: number; text: string; at: number }>
+  note: string // the automatic notes from recent conversations ('' = none yet)
+  auto: boolean // the "Remember across days" setting
+  folder: string // where the files are
+}
+
 // A saved routine (main/hands/routines.ts), as the Routines page shows it.
 export interface RoutineInfo {
   name: string
@@ -463,6 +478,12 @@ export interface DreamwalkerApi {
   // Automations. Saving, deleting and watching are real tool calls (Gatekeeper, Ledger, undo).
   // Running a routine is sayText: the agent does its steps, each one checked like any request.
   listRoutines(): Promise<RoutineInfo[]>
+  getMemory(): Promise<MemoryInfo>
+  addFact(text: string): Promise<Record<string, unknown>>
+  editFact(id: number, text: string): Promise<Record<string, unknown>>
+  forgetFact(id: number): Promise<Record<string, unknown>>
+  clearMemoryNote(): Promise<void>
+  openMemoryFolder(): Promise<void>
   saveRoutine(name: string, steps: string[]): Promise<Record<string, unknown>>
   deleteRoutine(name: string): Promise<Record<string, unknown>>
   watchScreen(condition: string, minutes: number): Promise<Record<string, unknown>>
