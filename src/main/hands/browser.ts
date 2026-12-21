@@ -34,7 +34,8 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
     if (!l) return { ok: false, browser: '', error: 'The browser link is not running.' }
     return l.request(op, extra, str(args.browser) || undefined, timeoutMs)
   }
-  const result = (r: Record<string, unknown>): ToolResult => (r.ok ? ({ ...r, ok: true } as ToolResult) : { ok: false, error: String(r.error ?? 'failed') })
+  const result = (r: Record<string, unknown>): ToolResult =>
+    r.ok ? ({ ...r, ok: true } as ToolResult) : ({ ok: false, error: String(r.error ?? 'failed'), ...(r.code ? { code: r.code } : {}) } as ToolResult)
 
   const tabs: Tool = {
     name: 'browser_tabs',
@@ -208,7 +209,7 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
       if (!r0) return { ok: false, error: 'Open the chat first (call whatsapp_send again).' }
       resolved.delete(keyOf(args))
       const r = await call('wa', args, { action: 'send', expect: r0.chat, text: typeof args.text === 'string' ? args.text : '', file: r0.file }, 90_000)
-      return r.ok ? { ok: true, sentTo: r0.chat, note: 'It shows in the chat as sent.' } : { ok: false, error: String(r.error ?? 'failed') }
+      return r.ok ? { ok: true, sentTo: r0.chat, note: 'It shows in the chat as sent.' } : result(r)
     }
   }
 

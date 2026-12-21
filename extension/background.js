@@ -345,7 +345,13 @@ function pageWa(action, arg) {
     const pick = exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null
     return { titles: found.slice(0, 8).map((f) => f.title), pick: pick ? { title: pick.title, ...center(pick.row) } : null }
   }
-  if (action === 'header') return { title: header() }
+  if (action === 'header') {
+    // The name may sit in a span with a title, or only in the header's text (with "online", "typing…" etc.).
+    const names = main ? [...qa('header span[title]', main).map((e) => clean(e.title)), ...qa('header span[dir="auto"]', main).map((e) => clean(e.innerText))] : []
+    const want = clean(arg).toLowerCase()
+    const whole = main ? clean((q('header', main) || {}).innerText || '').toLowerCase() : ''
+    return { title: names.find(Boolean) || header(), matches: !!want && (names.some((n) => n.toLowerCase() === want) || whole.includes(want)) }
+  }
   if (action === 'composer') {
     const box = composer()
     if (!box) return { error: 'no message box' }
@@ -419,17 +425,17 @@ async function waTab() {
   for (let i = 0; i < 60; i++) {
     const s = await inPage(tab.id, pageWa, ['state']).catch(() => null)
     if (s && s.loggedIn) return tab
-    if (s && s.qr && i > 6) throw new Error('WhatsApp Web is not logged in: the user has to scan the QR code in the browser once (WhatsApp on the phone → Linked devices).')
+    if (s && s.qr && i > 6) throw new Error('[not-logged-in] ' + 'WhatsApp Web is not logged in: the user has to scan the QR code in the browser once (WhatsApp on the phone → Linked devices).')
     await sleep(500)
   }
-  throw new Error("WhatsApp Web didn't finish loading.")
+  throw new Error("[not-loaded] WhatsApp Web didn't finish loading.")
 }
 
 async function waOpenChat(tab, chat) {
-  const now = await inPage(tab.id, pageWa, ['header'])
-  if (now.title && now.title.toLowerCase() === chat.toLowerCase()) return { title: now.title }
+  const now = await inPage(tab.id, pageWa, ['header', chat])
+  if (now.matches) return { title: chat }
   const s = await inPage(tab.id, pageWa, ['search'])
-  if (s.error) throw new Error("Couldn't find WhatsApp's search box.")
+  if (s.error) return { error: "Couldn't find WhatsApp's search box.", code: 'no-search-box' }
   await attach(tab.id)
   await cdp(tab.id, 'Input.insertText', { text: chat })
   let r = null
@@ -440,49 +446,49 @@ async function waOpenChat(tab, chat) {
   }
   if (!r || !r.pick) {
     return r && r.titles.length
-      ? { error: `Several chats match "${chat}": ${r.titles.join(', ')}. Ask the user which one.`, choices: r.titles }
-      : { error: `No WhatsApp chat matches "${chat}".` }
+      ? { error: `Several chats match "${chat}": ${r.titles.join(', ')}. Ask the user which one.`, choices: r.titles, code: 'several-match' }
+      : { error: `No WhatsApp chat matches "${chat}".`, code: 'no-match' }
   }
   await realClick(tab.id, r.pick.x, r.pick.y)
   for (let i = 0; i < 10; i++) {
     await sleep(300)
-    const h = await inPage(tab.id, pageWa, ['header'])
-    if (h.title && h.title.toLowerCase() === r.pick.title.toLowerCase()) return { title: h.title }
+    const h = await inPage(tab.id, pageWa, ['header', r.pick.title])
+    if (h.matches) return { title: r.pick.title }
   }
-  return { error: `Clicked "${r.pick.title}" but that chat didn't open.` }
+  return { error: `Clicked "${r.pick.title}" but that chat didn't open.`, code: 'chat-not-opened' }
 }
 
 const WA = {
   async open(m) {
     const tab = await waTab()
     const c = await waOpenChat(tab, m.chat)
-    return c.error ? { ok: false, error: c.error, choices: c.choices } : { ok: true, chat: c.title }
+    return c.error ? { ok: false, error: c.error, choices: c.choices, code: c.code } : { ok: true, chat: c.title }
   },
   async read(m) {
     const tab = await waTab()
     if (!m.chat) return { ok: true, ...(await inPage(tab.id, pageWa, ['chats'])) }
     const c = await waOpenChat(tab, m.chat)
-    if (c.error) return { ok: false, error: c.error, choices: c.choices }
+    if (c.error) return { ok: false, error: c.error, choices: c.choices, code: c.code }
     await sleep(600)
     return { ok: true, ...(await inPage(tab.id, pageWa, ['messages', m.count || 15])) }
   },
   async send(m) {
     const tab = await waTab()
     // The chat must be exactly the one the user approved; never send anywhere else.
-    const h = await inPage(tab.id, pageWa, ['header'])
-    if (!h.title || h.title !== m.expect) {
+    const h = await inPage(tab.id, pageWa, ['header', m.expect])
+    if (!h.matches) {
       const c = await waOpenChat(tab, m.expect)
-      if (c.error || c.title !== m.expect) return { ok: false, error: `The open chat is "${h.title || 'none'}", not "${m.expect}", so nothing was sent.` }
+      if (c.error) return { ok: false, error: `The open chat is not "${m.expect}", so nothing was sent.`, code: 'wrong-chat' }
     }
     const before = await inPage(tab.id, pageWa, ['lastOut'])
     await attach(tab.id)
     if (m.file) {
       const a = await inPage(tab.id, pageWa, ['attach'])
-      if (a.error) return { ok: false, error: "Couldn't find WhatsApp's attach button." }
+      if (a.error) return { ok: false, error: "Couldn't find WhatsApp's attach button.", code: 'no-attach' }
       await realClick(tab.id, a.x, a.y)
       await sleep(700)
       const fi = await inPage(tab.id, pageWa, ['fileInput', m.file])
-      if (fi.index < 0) return { ok: false, error: "Couldn't find WhatsApp's file picker." }
+      if (fi.index < 0) return { ok: false, error: "Couldn't find WhatsApp's file picker.", code: 'no-file-input' }
       const ev = await cdp(tab.id, 'Runtime.evaluate', { expression: `document.querySelectorAll('input[type="file"]')[${Number(fi.index)}]` })
       await cdp(tab.id, 'DOM.setFileInputFiles', { files: [m.file], objectId: ev.result.objectId })
       let btn = null
@@ -491,7 +497,7 @@ const WA = {
         btn = await inPage(tab.id, pageWa, ['sendButton'])
         if (!btn.error) break
       }
-      if (!btn || btn.error) return { ok: false, error: "The file didn't open in WhatsApp's send preview." }
+      if (!btn || btn.error) return { ok: false, error: "The file didn't open in WhatsApp's send preview.", code: 'no-preview' }
       if (m.text) {
         const cap = await inPage(tab.id, pageWa, ['caption'])
         if (!cap.error) await cdp(tab.id, 'Input.insertText', { text: m.text })
@@ -499,7 +505,7 @@ const WA = {
       await realClick(tab.id, btn.x, btn.y)
     } else {
       const c = await inPage(tab.id, pageWa, ['composer'])
-      if (c.error) return { ok: false, error: "Couldn't find the message box." }
+      if (c.error) return { ok: false, error: "Couldn't find the message box.", code: 'no-composer' }
       // Lines become Shift+Enter in WhatsApp; insertText keeps them as line breaks in the box.
       await cdp(tab.id, 'Input.insertText', { text: m.text })
       await realKey(tab.id, 'Enter')
@@ -510,7 +516,7 @@ const WA = {
       const after = await inPage(tab.id, pageWa, ['lastOut'])
       if (after.count > before.count) return { ok: true, chat: m.expect, sent: true, shows: after.text }
     }
-    return { ok: false, error: `Pressed send, but no new message showed up in "${m.expect}" within 15 s. Check WhatsApp before trying again (it may still be uploading).` }
+    return { ok: false, error: `Pressed send, but no new message showed up in "${m.expect}" within 15 s. Check WhatsApp before trying again (it may still be uploading).`, code: 'not-confirmed' }
   }
 }
 

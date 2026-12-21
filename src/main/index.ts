@@ -1310,7 +1310,13 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
     // ponytail: masks any 32+ char token-like run (also long ids); a short password still gets logged.
     const mask = (s: string): string => s.replace(/[A-Za-z0-9_\-]{32,}/g, '‹redacted›')
     if (secret) timeline.markPrivate() // the reply that follows is about it: private too
-    if (secret) console.log(`[tools] ${call.name}(private) → ${result.ok ? 'ok' : 'failed'}`)
+    // Only a fixed failure code (which step failed, e.g. "chat-not-opened") is logged: never names or text.
+    const code = (r: ToolResult): string => {
+      if (r.ok) return ''
+      const c = String((r as Record<string, unknown>).code ?? /^\[([a-z-]+)\]/.exec(String(r.error))?.[1] ?? 'error')
+      return /^[a-z-]{1,30}$/.test(c) ? ` (${c})` : ' (error)'
+    }
+    if (secret) console.log(`[tools] ${call.name}(private) → ${result.ok ? 'ok' : `failed${code(result)}`}`)
     else console.log(`[tools] ${call.name}(${mask(JSON.stringify(call.args))}) → ${mask(JSON.stringify(result))}${attachments?.length ? ` + ${attachments.length} attachment(s)` : ''}`)
     // The user just heard which tasks are done: don't announce them again later.
     if (call.name === 'list_tasks' && result.ok && Array.isArray(result.tasks)) {
