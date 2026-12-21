@@ -89,7 +89,7 @@ export class BrowserLink {
     const id = randomUUID()
     const reply = new Promise<Record<string, unknown>>((resolve) => {
       this.waiting.set(id, resolve)
-      setTimeout(() => resolve({ ok: false, error: 'The browser took too long to answer.' }), timeoutMs)
+      setTimeout(() => resolve({ ok: false, error: 'The browser took too long to answer.', code: 'timeout' }), timeoutMs)
     })
     conn.ws.send(JSON.stringify({ id, op, ...args }))
     const r = await reply

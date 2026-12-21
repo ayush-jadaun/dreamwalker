@@ -32,7 +32,21 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
   const call = async (op: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}, timeoutMs?: number): Promise<Record<string, unknown> & { ok: boolean; browser: string }> => {
     const l = link()
     if (!l) return { ok: false, browser: '', error: 'The browser link is not running.' }
-    return l.request(op, extra, str(args.browser) || undefined, timeoutMs)
+    return l.request(op, extra, str(args.browser) || (op === 'wa' ? await waBrowser() : undefined), timeoutMs)
+  }
+  // WhatsApp goes to the browser that has WhatsApp Web open, not just the last one used: with Chrome and Opera both
+  // connected, sends went to the one without it, which sat on a fresh WhatsApp tab until the time ran out (2026-12-21).
+  const waBrowser = async (): Promise<string | undefined> => {
+    const l = link()
+    const all = l?.browsers() ?? []
+    if (!l || all.length < 2) return undefined
+    const has = await Promise.all(
+      all.map(async (b) => {
+        const r = await l.request('tabs', {}, b, 5000)
+        return Array.isArray(r.tabs) && r.tabs.some((t: { url?: string }) => typeof t.url === 'string' && t.url.startsWith('https://web.whatsapp.com'))
+      })
+    )
+    return all.find((_b, i) => has[i])
   }
   const result = (r: Record<string, unknown>): ToolResult =>
     r.ok ? ({ ...r, ok: true } as ToolResult) : ({ ok: false, error: String(r.error ?? 'failed'), ...(r.code ? { code: r.code } : {}) } as ToolResult)
@@ -197,8 +211,8 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
         if (!st.isFile()) throw new Error('That is a folder, not a file.')
         if (st.size > 100 * 1024 * 1024) throw new Error('That file is over 100 MB.')
       }
-      const r = await call('wa', args, { action: 'open', chat })
-      if (!r.ok) throw new Error(String(r.error ?? "Couldn't open that chat."))
+      const r = await call('wa', args, { action: 'open', chat }, 60_000) // WhatsApp Web can take ~30 s to load
+      if (!r.ok) throw new Error(`${r.code ? `[${String(r.code)}] ` : ''}${String(r.error ?? "Couldn't open that chat.")}`)
       const exact = String(r.chat)
       resolved.set(keyOf(args), { chat: exact, file })
       const what = [file ? `the file "${basename(file)}"` : '', text.trim() ? `${file ? 'with ' : ''}"${text.trim().slice(0, 300)}"` : ''].filter(Boolean).join(' ')
