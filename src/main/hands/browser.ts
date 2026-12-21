@@ -16,6 +16,7 @@ interface PageEl {
   password?: boolean
   disabled?: boolean
   checked?: boolean
+  inPopup?: boolean
   offscreen?: boolean
 }
 
@@ -55,19 +56,28 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
     name: 'browser_tabs',
     description:
       'The tabs open in the browser (through the Orbi extension): action "list" (default), "switch" to a tab, or ' +
-      '"close" one, by its tab number from the list.',
+      '"close" one, by its tab number from the list; "back" = the browser\'s Back button; "press" a key in the page ' +
+      '(`key`: Escape closes pop-ups, Enter, Tab, ArrowDown, ArrowUp, PageDown, PageUp, Space).',
     parameters: {
       type: 'object',
-      properties: { action: { type: 'string', enum: ['list', 'switch', 'close'] }, tab: { type: 'integer' }, browser: BROWSER }
+      properties: {
+        action: { type: 'string', enum: ['list', 'switch', 'close', 'back', 'press'] },
+        tab: { type: 'integer' },
+        key: { type: 'string', enum: ['Escape', 'Enter', 'Tab', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Space'] },
+        browser: BROWSER
+      }
     },
     risk: 'low',
     effect: 'write',
     harmlessFor: (args) => args.action !== 'close',
     untrustedOutput: true, // titles come from web pages
     family: 'pc-control',
-    describe: (args) => (args.action === 'close' ? `Close browser tab ${String(args.tab)}` : args.action === 'switch' ? `Switch to browser tab ${String(args.tab)}` : 'List browser tabs'),
+    describe: (args) =>
+      args.action === 'close' ? `Close browser tab ${String(args.tab)}` : args.action === 'switch' ? `Switch to browser tab ${String(args.tab)}` : args.action === 'back' ? 'Go back in the browser' : args.action === 'press' ? `Press ${str(args.key)} in the web page` : 'List browser tabs',
     async run(args) {
       const action = str(args.action) || 'list'
+      if (action === 'back') return result(await call('back', args, { tab: args.tab }))
+      if (action === 'press') return result(await call('key', args, { key: str(args.key) || 'Escape', tab: args.tab }))
       if (action !== 'list' && typeof args.tab !== 'number') return { ok: false, error: 'Which tab? Give its number from the list.' }
       return result(await call(action === 'list' ? 'tabs' : action, args, { tab: args.tab }))
     }
@@ -79,8 +89,10 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
       'Read the web page open in the browser (through the Orbi extension, exact): its title, address, text, and every ' +
       'link, button and box with an id for browser_click / browser_type. Use this for web pages instead of ' +
       'pc_ui_elements or screenshots. `find` = a few words to list only matching elements (big pages); `text: true` ' +
-      'for the full page text (to read or summarise it); `scroll` "down"/"up" a screen first (for feeds that load more). ' +
-      'Elements marked offscreen are still clickable.',
+      'for the full page text (to read or summarise it); `scroll` "down"/"up" a screen first (long lists load more as ' +
+      'you scroll: keep scrolling before saying something isn\'t there). `text` shows what is on screen now; an open ' +
+      'pop-up comes first (`popup`) and its elements are marked inPopup. Elements marked offscreen are still clickable. ' +
+      'For a long job on a site (find and book, fill a long form, compare many items), use browser_task instead.',
     parameters: {
       type: 'object',
       properties: {
@@ -102,7 +114,7 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
       const find = str(args.find)
       const shown = find
         ? matchElements(items.map((e) => ({ ...e, x: 0, y: 0, enabled: !e.disabled })), find, 40).map(({ x: _x, y: _y, enabled: _e, ...e }) => e)
-        : items.slice(0, 120)
+        : [...items.filter((e) => e.inPopup), ...items.filter((e) => !e.inPopup)].slice(0, 120)
       const text = String(r.text ?? '')
       return {
         ok: true,
@@ -112,7 +124,8 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
         url: r.url,
         ...(r.loading ? { loading: true } : {}),
         scrolledPercent: r.scrolled,
-        text: args.text === true ? text : text.slice(0, 1200) + (text.length > 1200 ? ' …(text: true for all of it)' : ''),
+        ...(r.popup ? { popup: String(r.popup) } : {}),
+        text: args.text === true ? text : String(r.view ?? text.slice(0, 1200)).slice(0, 2500) + ' …(on screen now; text: true for the whole page)',
         count: shown.length,
         elements: shown,
         ...(find && shown.length === 0 ? { note: `Nothing named like "${find}". Try other words, or leave out find.` } : {}),

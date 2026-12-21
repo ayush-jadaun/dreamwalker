@@ -19,10 +19,10 @@ export class BrowserLink {
   private server: WebSocketServer | null = null
   onChange: () => void = () => {}
 
-  start(): void {
+  start(port = BROWSER_LINK_PORT): void {
     const server = new WebSocketServer({
       host: '127.0.0.1',
-      port: BROWSER_LINK_PORT,
+      port,
       maxPayload: 4 * 1024 * 1024,
       verifyClient: ({ origin }: { origin: string }) => origin === `chrome-extension://${EXTENSION_ID}`
     })

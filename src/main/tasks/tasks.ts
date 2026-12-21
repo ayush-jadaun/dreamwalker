@@ -59,7 +59,7 @@ export class TaskManager {
       const lines = task.tail.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
       const last = lines.at(-1)
       // Claude Code's final reply is kept whole (up to 1500): Orbi relays its questions without a second call.
-      task.lastLine = last?.slice(0, last.startsWith('Claude: ') ? 1500 : 200) ?? task.lastLine
+      task.lastLine = last?.slice(0, /^(Claude|Result): /.test(last) ? 1500 : 200) ?? task.lastLine
       this.changedSoon()
     })
     void program.done.then((r) => this.finished(task, r))

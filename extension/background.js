@@ -135,7 +135,8 @@ async function realClick(tabId, x, y) {
   await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
 }
 async function realKey(tabId, key) {
-  const k = { Enter: [13, '\r'], Backspace: [8, ''] }[key]
+  const k = { Enter: [13, '\r'], Backspace: [8, ''], Escape: [27, ''], Tab: [9, ''], ArrowDown: [40, ''], ArrowUp: [38, ''], PageDown: [34, ''], PageUp: [33, ''], Space: [32, ' '] }[key]
+  if (!k) throw new Error('unknown key ' + key)
   await attach(tabId)
   const base = { key, code: key, windowsVirtualKeyCode: k[0], nativeVirtualKeyCode: k[0] }
   await cdp(tabId, 'Input.dispatchKeyEvent', { type: k[1] ? 'keyDown' : 'rawKeyDown', text: k[1] || undefined, ...base })
@@ -144,8 +145,29 @@ async function realKey(tabId, key) {
 
 // ── Functions that run INSIDE the page (self-contained: no outside variables) ──────────────────
 function pageRead(scroll) {
-  if (scroll === 'down') window.scrollBy(0, innerHeight * 0.85)
-  if (scroll === 'up') window.scrollBy(0, -innerHeight * 0.85)
+  // Scroll the page; if it can't move (lists that scroll inside a box, like redBus's), the biggest scrollable box.
+  if (scroll === 'down' || scroll === 'up') {
+    const dy = (scroll === 'down' ? 1 : -1) * innerHeight * 0.85
+    const y0 = scrollY
+    window.scrollBy(0, dy)
+    if (scrollY === y0) {
+      let best = null
+      let area = 0
+      for (const e of document.querySelectorAll('*')) {
+        if (e.scrollHeight <= e.clientHeight + 20) continue
+        const o = getComputedStyle(e).overflowY
+        if (o !== 'auto' && o !== 'scroll') continue
+        const r = e.getBoundingClientRect()
+        const a = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) * r.width
+        if (a > area) { area = a; best = e }
+      }
+      if (best) best.scrollBy(0, dy * Math.min(1, best.clientHeight / innerHeight))
+    }
+  }
+  // An open pop-up (a dialog, a seat map, a boarding-point picker) is what the user is looking at.
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 40 && r.height > 40 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none' }
+  const dialogs = [...document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]')].filter(shown)
+  const dialog = dialogs[dialogs.length - 1] || null
   const SEL =
     'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],' +
     '[role=checkbox],[role=radio],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],' +
@@ -158,6 +180,19 @@ function pageRead(scroll) {
     root.querySelectorAll('*').forEach((e) => e.shadowRoot && walk(e.shadowRoot))
   }
   walk(document)
+  // Things that only LOOK clickable (a hand cursor): suggestion lists, cards and chips built from plain boxes.
+  // redBus's city suggestions were invisible like this, so the agent couldn't pick "Agra" (2026-12-21).
+  const inFound = new Set(found)
+  for (const e of document.querySelectorAll('div,span,li,p,img,label,td,h3,h4')) {
+    if (found.length > 1500) break
+    if (inFound.has(e) || e.closest(SEL)) continue
+    const st = getComputedStyle(e)
+    if (st.cursor !== 'pointer') continue
+    if (e.parentElement && getComputedStyle(e.parentElement).cursor === 'pointer') continue // the outermost one
+    const t = (e.innerText || e.getAttribute('alt') || '').trim()
+    if (!t || t.length > 200) continue
+    found.push(e)
+  }
   const kept = new Set()
   const out = []
   for (const e of found) {
@@ -190,18 +225,35 @@ function pageRead(scroll) {
     if (e.disabled || e.getAttribute('aria-disabled') === 'true') item.disabled = true
     if (e.checked || e.getAttribute('aria-checked') === 'true' || e.getAttribute('aria-selected') === 'true') item.checked = true
     if (r.bottom < 0 || r.top > innerHeight) item.offscreen = true
+    if (dialog && dialog.contains(e)) item.inPopup = true
     e.setAttribute('data-orbi-id', String(item.id))
     out.push(item)
     if (out.length >= 800) break
   }
   const text = clean(document.body ? document.body.innerText : '')
+  // What is on screen now: the text of the visible part of the page (reading from the top missed everything
+  // below the first screen and inside pop-ups, 2026-12-21).
+  const seen = []
+  const tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT)
+  let len = 0
+  for (let n = tw.nextNode(); n && len < 5000; n = tw.nextNode()) {
+    const t = clean(n.textContent)
+    if (!t || !n.parentElement) continue
+    const r = n.parentElement.getBoundingClientRect()
+    if (r.bottom < 0 || r.top > innerHeight || r.width === 0) continue
+    if (getComputedStyle(n.parentElement).visibility === 'hidden') continue
+    seen.push(t)
+    len += t.length + 1
+  }
   return {
     title: document.title,
     url: location.href,
     loading: document.readyState !== 'complete',
     scrolled: Math.round((scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)) * 100),
     elements: out,
-    text: text.slice(0, 12000)
+    text: text.slice(0, 12000),
+    view: seen.join(' ').slice(0, 5000),
+    ...(dialog ? { popup: clean(dialog.innerText).slice(0, 4000) } : {})
   }
 }
 
@@ -579,6 +631,18 @@ const OPS = {
     const page = await inPage(t.id, pageRead, [m.scroll || ''])
     if (!page) return { ok: false, error: "Couldn't read this page." }
     return { ok: true, tab: t.id, ...page }
+  },
+  async back(m) {
+    const t = await target(m)
+    await chrome.tabs.goBack(t.id).catch(() => undefined)
+    const after = await settle(t.id)
+    return { ok: true, title: after && after.title, url: after && after.url }
+  },
+  async key(m) {
+    const t = await target(m)
+    await realKey(t.id, m.key)
+    const after = await settle(t.id)
+    return { ok: true, pressed: m.key, title: after && after.title, url: after && after.url }
   },
   async click(m) {
     const t = await target(m)

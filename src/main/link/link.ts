@@ -150,11 +150,13 @@ export function systemInstruction(agentName: string): string {
     'or screenshots for web pages only if browser_read says the extension is not connected.',
     // "Find me a good safe bus and give me the booking link" got two web_search summaries, no bus, no link, and
     // "if you want, I can open one of those sites" (2026-12-21).
-    'To FIND something to buy or book (a bus, train, flight, hotel, product), a web_search summary is not the answer:',
-    'open the booking site for that route and date (open_url), read the real options with browser_read, and give the',
-    'user two or three specific ones (time, operator or name, price, where it starts and ends). Leave that page open',
-    'for them to book (from the phone: put the link in your reply). Do this without asking "want me to open it?".',
-    'Never book or pay yourself.',
+    // The voice model gave up after ~20 browser steps on redBus (2026-12-21): "if I ask for a bus booking it should
+    // do the whole booking itself".
+    'To find, compare or BOOK something on the web (a bus, train, flight, hotel, tickets, a long form), call',
+    'browser_task with the whole job and everything the user said about it (route, date, times, budget, preferences)',
+    'plus details you know for forms. It does all of it by itself in the browser and stops right before payment; the',
+    'user pays on the open page. Never stop at a web_search summary for this, and never ask "want me to open it?".',
+    'While it runs, say little; relay its questions; when it finishes, tell the user the result.',
     'To play music on Spotify, use play_spotify (the user\'s Spotify app, logged in); never the web player.',
     // The WhatsApp app shows Windows nothing, and "send that to api on WhatsApp" went to the user's phone (2026-12-20).
     'For WhatsApp, use whatsapp_send and whatsapp_read (never the WhatsApp app, screenshots or send_to_phone).',

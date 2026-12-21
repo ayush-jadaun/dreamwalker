@@ -90,7 +90,30 @@ const hostOf = (url: string): string => {
 // The same, parsed as JSON (for calls with a schema).
 export async function azureJson<T>(a: AzureAsk): Promise<T> {
   const { text } = await azureAsk(a)
-  return JSON.parse(text || '{}') as T
+  return firstJson(text || '{}') as T
+}
+
+/** The first complete JSON object in the text. The model sometimes sends two in a row, even with a strict schema
+ *  ("Unexpected non-whitespace character after JSON", the browser agent, 2026-12-21). */
+export function firstJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    const start = text.indexOf('{')
+    if (start < 0) throw err
+    let depth = 0
+    let inString = false
+    for (let i = start; i < text.length; i++) {
+      const c = text[i]
+      if (inString) {
+        if (c === '\\') i++
+        else if (c === '"') inString = false
+      } else if (c === '"') inString = true
+      else if (c === '{') depth++
+      else if (c === '}' && --depth === 0) return JSON.parse(text.slice(start, i + 1))
+    }
+    throw err
+  }
 }
 
 // A web search answer, for reading aloud. It still adds "([site.com](https://...))" citations and

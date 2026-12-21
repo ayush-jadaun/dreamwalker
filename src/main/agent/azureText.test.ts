@@ -64,3 +64,10 @@ describe('Azure text calls (Responses API)', () => {
     )
   })
 })
+
+it('firstJson: two objects in a row, braces inside strings', async () => {
+  const { firstJson } = await import('./azureText.ts')
+  assert.deepEqual(firstJson('{"a":1}{"a":2}'), { a: 1 })
+  assert.deepEqual(firstJson('{"t":"x } { \\" y"} trailing'), { t: 'x } { " y' })
+  assert.deepEqual(firstJson('{"a":[1,{"b":2}]}'), { a: [1, { b: 2 }] })
+})
