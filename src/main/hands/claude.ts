@@ -143,7 +143,7 @@ export function findProject(query: string, known: string[] = knownProjects(), ex
   // strict (the drive search): the folder name must be most of what was said, or "projects" matches "deleted-project".
   const compact = words.replace(/[^\p{L}\p{N}]/gu, '').length
   const exact = new Set([words.toLowerCase(), words.toLowerCase().split(/\s+/).pop() ?? '', words.toLowerCase().replace(/\s+/g, '')]) // "dreamwalker" beats "dreamwalker-azure"
-  const rank = (paths: string[], strict = false): string[] => {
+  const rank = (paths: string[], strict = false, min = 75): string[] => {
     const scored = paths
       .filter((p) => !strict || (/\s/.test(words) ? `${basename(resolve(p, '..'))}${basename(p)}` : basename(p)).replace(/[^\p{L}\p{N}]/gu, '').length >= compact * 0.6)
       .map((p) => {
@@ -151,14 +151,21 @@ export function findProject(query: string, known: string[] = knownProjects(), ex
         const withParent = `${basename(resolve(p, '..'))} ${name}`
         return { p, score: Math.max(matchScore(name, words), matchScore(name, words.replace(/\s+/g, '')), /\s/.test(words) ? matchScore(withParent, words) : 0) + (exact.has(name.toLowerCase()) ? 1 : 0) }
       })
-      .filter((x) => x.score >= 75)
+      .filter((x) => x.score >= min)
       .sort((a, b) => b.score - a.score)
     if (scored.length === 0) return []
     if (scored.length === 1 || scored[0].score > scored[1].score) return [scored[0].p] // one clear winner
     return scored.filter((x) => x.score === scored[0].score).map((x) => x.p)
   }
-  let found = rank(known.filter((p) => existsSync(p)))
+  // Folders already used with Claude are few and trusted: a looser match is enough ("fittraxk" missed D:\fitrack
+  // at 75 and asked "E:\Web dev\fitrack or D:\fitrack?", 2026-12-21). On a tie elsewhere, the one used before wins.
+  const used = known.filter((p) => existsSync(p))
+  let found = rank(used, false, 65)
   if (found.length === 0) found = rank(extra(), true)
+  if (found.length > 1) {
+    const before = found.filter((f) => used.some((u) => resolve(u).toLowerCase() === resolve(f).toLowerCase()))
+    if (before.length === 1) found = before
+  }
   if (found.length === 1) return found[0]
   if (found.length === 0) throw new Error(`No Claude Code project or folder matches "${q}". Give the full folder path instead.`)
   throw new Error(`"${q}" could be: ${found.slice(0, 5).join(', ')}. Ask the user which one.`)
@@ -356,7 +363,9 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
     const sdk = await import('@anthropic-ai/claude-agent-sdk')
     const list = s.listed?.length ? s.listed : (s.listed = await sdk.listSessions({ dir, limit: 30, includeWorktrees: false }))
     let chosen: SDKSessionInfo | undefined
-    if (/^\d+$/.test(pick)) chosen = list[Number(pick) - 1]
+    // "latest", "last one", "recent": the newest chat ("resume latest" failed and Orbi listed the chats twice, 2026-12-21).
+    if (/^(the )?(latest|last|recent|newest|most recent|previous)( (one|chat|session))?$/i.test(pick.trim())) chosen = list[0]
+    else if (/^\d+$/.test(pick)) chosen = list[Number(pick) - 1]
     else chosen = list.find((c) => c.sessionId === pick) ?? list.map((c) => ({ c, score: matchScore(titleOf(c), pick) })).filter((x) => x.score >= 70).sort((a, b) => b.score - a.score)[0]?.c
     if (!chosen) return { ok: false, error: `No chat matches "${pick}". List them first (resume with no choice).` }
     s.sessionId = chosen.sessionId
@@ -400,7 +409,7 @@ export function claudeTools(deps: ClaudeDeps): Tool[] {
         project: { type: 'string', description: 'The project folder name (e.g. "dreamwalker", "flabs-backend") or its full path' },
         message: { type: 'string', description: 'What to tell Claude Code. Leave out to read its last reply.' },
         chats: { type: 'boolean', description: 'true = list this project\'s Claude chats (like /resume), incl. ones from the terminal' },
-        resume: { type: 'string', description: 'Switch to one of those chats: its number from the list, words from its title, or its id. With message: continue it with that message' },
+        resume: { type: 'string', description: 'Switch to one of those chats: its number from the list, words from its title, its id, or "latest" for the newest. With message: continue it with that message' },
         stop: { type: 'boolean', description: 'true = stop what Claude is doing right now (like Esc); the chat is kept' },
         new_session: { type: 'boolean', description: 'true = start a new Claude chat instead of continuing the last one' },
         when: { type: 'string', enum: ['next', 'now'], description: 'Only while Claude is still working: next (default) = queue the message for when its current step is done; now = interrupt it and send this first ("stop, do X instead")' }
