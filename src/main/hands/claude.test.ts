@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describeClaudeTool, findProject } from './claude.ts'
+import { describeClaudeTool, findProject, matchAnswers, ruleKey } from './claude.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'dw-claude-'))
 const dirs = ['dreamwalker', 'flabs-backend', 'flabs-frontend', 'pharos'].map((n) => join(root, n))
@@ -34,4 +34,22 @@ test("Claude's permission requests read as plain words", () => {
   assert.equal(describeClaudeTool('Edit', { file_path: 'src/a.ts' }), 'edit src/a.ts')
   assert.equal(describeClaudeTool('Write', { file_path: 'b.md' }), 'write b.md')
   assert.match(describeClaudeTool('mcp__x__y', { a: 1 }), /use mcp__x__y \{"a":1\}/)
+})
+
+test("the user's spoken answer picks Claude's option, or is passed as free text", () => {
+  const qs = [{ question: 'Which database?', options: [{ label: 'Postgres' }, { label: 'SQLite' }, { label: 'MongoDB' }] }]
+  assert.deepEqual(matchAnswers(qs, 'use sqlite please'), { 'Which database?': 'SQLite' })
+  assert.deepEqual(matchAnswers(qs, 'the second one'), { 'Which database?': 'SQLite' })
+  assert.deepEqual(matchAnswers(qs, '3'), { 'Which database?': 'MongoDB' })
+  assert.deepEqual(matchAnswers(qs, 'postgress'), { 'Which database?': 'Postgres' }) // a speech-to-text slip
+  assert.deepEqual(matchAnswers(qs, 'none, just keep JSON files'), { 'Which database?': 'none, just keep JSON files' })
+  const multi = [{ question: 'Which checks?', multiSelect: true, options: [{ label: 'lint' }, { label: 'tests' }, { label: 'build' }] }]
+  assert.deepEqual(matchAnswers(multi, 'tests and build'), { 'Which checks?': 'tests, build' })
+})
+
+test('"always allow" rules compare by what they allow', () => {
+  const a = ruleKey([{ type: 'addRules', behavior: 'allow', destination: 'localSettings', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }] }])
+  assert.equal(a, 'Bash(npm test:*)')
+  assert.equal(ruleKey([{ type: 'addRules', behavior: 'deny', destination: 'localSettings', rules: [{ toolName: 'Bash' }] }]), '')
+  assert.equal(ruleKey(undefined), '')
 })
