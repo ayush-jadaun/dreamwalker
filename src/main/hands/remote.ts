@@ -23,7 +23,10 @@ export function remoteTools(bridge: () => PhoneBridge | undefined, terminalShot?
       'whenever the user asks for a file "on my phone", "send me ...", or asks from the phone for a file or a deck ' +
       "you made. With `screenshot: true` it sends a picture of the laptop's screen instead; add `window` (an app or window title, e.g. \"Chrome\") for just that app. " +
       "`terminal: true` sends a picture of Orbi's Terminal window (shells and Claude Code logs; `tab` picks one). If you don't know the " +
-      "exact path, find the file first (list_folder). Up to 50 MB. Works only when the phone remote is set up.",
+      "exact path, find the file first (list_folder). Up to 50 MB. Works only when the phone remote is set up. " +
+      // "Send that to api over WhatsApp" (asked from the phone) went to the user's own phone instead (2026-12-20).
+      'NEVER for sending something TO SOMEONE (a contact, a chat, "to X on WhatsApp / email"): that is sent from the ' +
+      'laptop, in that app; only for the user themself.',
     parameters: {
       type: 'object',
       properties: {

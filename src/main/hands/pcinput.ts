@@ -84,6 +84,7 @@ public static class DwInput {
     uint pid; GetWindowThreadProcessId(h, out pid); return pid;
   }
   public static uint ForegroundPid() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
+  public static string FrontRect() { return Rect(GetForegroundWindow()); }
 
   public static void Click(int x, int y, bool right, int count) {
     SetCursorPos(x, y); Thread.Sleep(40);
@@ -346,6 +347,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'close'    { $r.result = [DwInput]::CloseTitled([string]$q.title) }
       'media'    { [DwInput]::MediaKey([byte]$q.vk); $r.sent = $true }
       'selectall' { if ([DwInput]::ForegroundPid() -eq $self) { $r.done = $false } else { [DwInput]::SelectAll(); $r.done = $true } }
+      'frontrect' { $r.rect = if ([DwInput]::ForegroundPid() -eq $self) { '' } else { [DwInput]::FrontRect() } }
       'navigate' { $r.result = [DwInput]::NavigateTop([string]$q.proc, [string]$q.url) }
       'others'   { $r.peak = [DwInput]::OthersPeak($env:DW_OWN) }
       'what'     { $r.what = [DwInput]::NameAt([int]$q.x, [int]$q.y); $r.ours = ([DwInput]::PidAt([int]$q.x, [int]$q.y) -eq $self) }
@@ -548,6 +550,12 @@ export function parseRect(rect: string): { left: number; top: number; width: num
 export async function selectAll(): Promise<boolean> {
   if (isMac) return macKeys({ code: -1, char: 'a', mods: ['command down'] }, 1, process.pid)
   return (await host.request('selectall', {})).done === true
+}
+
+// Where the window in front is (physical "l,t,w,h"), or '' if that's Dreamwalker or unknown.
+export async function frontRect(): Promise<string> {
+  if (process.platform !== 'win32') return ''
+  return String((await host.request('frontrect', {}, 3000)).rect ?? '')
 }
 
 // Type `url` into the address bar of the top-most window of browser `proc` (chrome, msedge...).

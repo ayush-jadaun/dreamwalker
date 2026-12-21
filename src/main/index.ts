@@ -489,9 +489,9 @@ registerTools(terminalTools(() => terminals))
 const browserLink = new BrowserLink()
 browserLink.start()
 registerTools(browserTools(() => browserLink))
-openThroughExtension(async (url, browser, current) => {
+openThroughExtension(async (url, browser, mode) => {
   if (!browserLink.has(browser)) return null
-  const r = await browserLink.request('open', { url, newTab: !current }, browser)
+  const r = await browserLink.request('open', { url, mode }, browser)
   return r.ok ? r : null
 })
 const extensionFolder = (): string => join(app.getAppPath(), 'extension')

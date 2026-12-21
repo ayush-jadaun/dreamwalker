@@ -16,7 +16,7 @@ import { AI_NAME } from '../config'
 import type { Tool } from './tool'
 import { captureWindow, isWindows } from './windows'
 import { isMac, NOT_SUPPORTED } from './mac'
-import { listElements, parseRect, windowRect } from './pcinput'
+import { frontRect, listElements, parseRect, windowRect } from './pcinput'
 import { lists, parseElementBoxes, shots, type ShotMap } from './pcmap'
 import { drawMarks, legend, planMarks } from './marks'
 import { readFile, rm } from 'node:fs/promises'
@@ -29,7 +29,57 @@ const JPEG_QUALITY = 70
 
 const attach = (jpeg: Buffer) => [{ mimeType: 'image/jpeg', data: jpeg.toString('base64') }]
 
-// The main screen as a JPEG, `width` px wide (0 = its real size). For the phone (send_to_phone) and the
+// WHICH screen: with a monitor plugged in, "the screen" is the one the user is working on, i.e. the one with
+// the mouse; it was always the laptop's own (primary) screen, which they weren't looking at (2026-12-21).
+// `pick` = 1-based screen number to choose one. Physical position via dipToScreenRect: with mixed scaling
+// (laptop 150 %, monitor 100 %) a second screen's bounds × scaleFactor is NOT where it really is.
+function displayFor(pick = 0): { display: Electron.Display; phys: { x: number; y: number; width: number; height: number }; n: number; count: number } {
+  const all = screen.getAllDisplays().sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)
+  const display = (pick >= 1 && all[pick - 1]) || screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const sf = display.scaleFactor
+  const phys = isMac
+    ? { x: display.bounds.x * sf, y: display.bounds.y * sf, width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) }
+    : screen.dipToScreenRect(null, display.bounds)
+  return { display, phys, n: all.findIndex((d) => d.id === display.id) + 1, count: all.length }
+}
+
+// The display a physical rectangle (one window) is mostly on.
+function displayOfRect(rect: { left: number; top: number; width: number; height: number }) {
+  const count = screen.getAllDisplays().length
+  let best = displayFor()
+  let most = -1
+  for (let i = 1; i <= count; i++) {
+    const d = displayFor(i)
+    const w = Math.min(rect.left + rect.width, d.phys.x + d.phys.width) - Math.max(rect.left, d.phys.x)
+    const h = Math.min(rect.top + rect.height, d.phys.y + d.phys.height) - Math.max(rect.top, d.phys.y)
+    const area = Math.max(0, w) * Math.max(0, h)
+    if (area > most) {
+      most = area
+      best = d
+    }
+  }
+  return best
+}
+
+async function grab(display: Electron.Display, thumbnailSize: { width: number; height: number }) {
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
+  const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+  if (!source || source.thumbnail.isEmpty()) throw new Error("Couldn't capture the screen.")
+  return source.thumbnail
+}
+
+// The screen the user is on: the one with the window in front (with the phone, the mouse can be anywhere),
+// else the one with the mouse. Primary = the laptop's own screen when a monitor is plugged in.
+async function activeDisplay(pick = 0) {
+  if (pick >= 1) return displayFor(pick)
+  const r = parseRect(await frontRect().catch(() => ''))
+  return r && r.width > 50 ? displayOfRect({ left: r.left, top: r.top, width: r.width, height: r.height }) : displayFor()
+}
+
+const screenName = (d: { display: Electron.Display; n: number; count: number }): string =>
+  d.count > 1 ? `screen ${d.n} of ${d.count} (${d.display.id === screen.getPrimaryDisplay().id ? 'the main one' : 'a second screen'})` : 'the screen'
+
+// The screen the user is on as a JPEG, `width` px wide (0 = its real size). For the phone (send_to_phone) and the
 // screen watch (agent/watch.ts); take_screenshot below also remembers the picture's geometry for clicks.
 export async function screenJpeg(width = 0, quality = JPEG_QUALITY): Promise<Buffer> {
   return (await screenFrame(width, quality)).jpeg
@@ -37,58 +87,47 @@ export async function screenJpeg(width = 0, quality = JPEG_QUALITY): Promise<Buf
 
 // The same, plus how the picture maps to physical screen pixels (the phone's live view clicks with it).
 // It does NOT replace the latest screenshot's mapping (shots): that one belongs to Gemini's pc_click.
-export async function screenFrame(width = 0, quality = JPEG_QUALITY): Promise<{ jpeg: Buffer; map: ShotMap }> {
-  const display = screen.getPrimaryDisplay()
-  const sf = display.scaleFactor
-  const real = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) }
-  const w = width > 0 ? Math.min(width, real.width) : real.width
-  const thumbnailSize = { width: w, height: Math.round((w * real.height) / real.width) }
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
-  const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
-  if (!source || source.thumbnail.isEmpty()) throw new Error("Couldn't capture the screen.")
-  const size = source.thumbnail.getSize()
-  const map: ShotMap = { what: 'the main screen', left: display.bounds.x * sf, top: display.bounds.y * sf, scale: size.width / real.width, width: size.width, height: size.height }
-  return { jpeg: source.thumbnail.toJPEG(quality), map }
+export async function screenFrame(width = 0, quality = JPEG_QUALITY, pick = 0): Promise<{ jpeg: Buffer; map: ShotMap }> {
+  const d = await activeDisplay(pick)
+  const w = width > 0 ? Math.min(width, d.phys.width) : d.phys.width
+  const img = await grab(d.display, { width: w, height: Math.round((w * d.phys.height) / d.phys.width) })
+  const size = img.getSize()
+  const map: ShotMap = { what: screenName(d), left: d.phys.x, top: d.phys.y, scale: size.width / d.phys.width, width: size.width, height: size.height }
+  return { jpeg: img.toJPEG(quality), map }
 }
 
-/** Part of the main screen (physical pixels, e.g. one window), about `width` px wide, with its click mapping. */
+/** Part of a screen (physical pixels, e.g. one window), about `width` px wide, with its click mapping. */
 export async function regionFrame(rect: { left: number; top: number; width: number; height: number }, width = 1000, quality = JPEG_QUALITY): Promise<{ jpeg: Buffer; map: ShotMap }> {
-  const display = screen.getPrimaryDisplay()
-  const sf = display.scaleFactor
-  const real = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) }
-  const dl = display.bounds.x * sf, dt = display.bounds.y * sf
+  const d = displayOfRect(rect)
+  const { x: dl, y: dt, width: rw, height: rh } = d.phys
   const l = Math.max(rect.left, dl), t = Math.max(rect.top, dt)
-  const r = Math.min(rect.left + rect.width, dl + real.width), b = Math.min(rect.top + rect.height, dt + real.height)
-  if (r - l < 20 || b - t < 20) throw new Error('That window is not on the main screen.')
+  const r = Math.min(rect.left + rect.width, dl + rw), b = Math.min(rect.top + rect.height, dt + rh)
+  if (r - l < 20 || b - t < 20) throw new Error('That window is not on any screen.')
   const k = Math.min(1, width / (r - l)) // capture just big enough for the crop to be ~width px
-  const thumbnailSize = { width: Math.round(real.width * k), height: Math.round(real.height * k) }
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
-  const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
-  if (!source || source.thumbnail.isEmpty()) throw new Error("Couldn't capture the screen.")
-  const scale = source.thumbnail.getSize().width / real.width
-  const crop = source.thumbnail.crop({ x: Math.round((l - dl) * scale), y: Math.round((t - dt) * scale), width: Math.round((r - l) * scale), height: Math.round((b - t) * scale) })
+  const img = await grab(d.display, { width: Math.round(rw * k), height: Math.round(rh * k) })
+  const scale = img.getSize().width / rw
+  const crop = img.crop({ x: Math.round((l - dl) * scale), y: Math.round((t - dt) * scale), width: Math.round((r - l) * scale), height: Math.round((b - t) * scale) })
   const size = crop.getSize()
   return { jpeg: crop.toJPEG(quality), map: { what: 'one window', left: l, top: t, scale, width: size.width, height: size.height } }
 }
 
-async function wholeScreen() {
-  const display = screen.getPrimaryDisplay()
-  const { width, height } = display.size
-  const thumbnailSize = { width: WIDTH, height: Math.round((WIDTH * height) / width) }
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
-  const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
-  if (!source || source.thumbnail.isEmpty()) return { ok: false as const, error: "Couldn't capture the screen." }
-  // Remember how this picture maps to the real screen, for pc_click (physical pixels = scaled × scaleFactor).
-  const sf = display.scaleFactor
-  const shot = source.thumbnail.getSize()
-  shots.set({ what: 'the main screen', left: display.bounds.x * sf, top: display.bounds.y * sf, scale: shot.width / (width * sf), width: shot.width, height: shot.height })
-  return {
-    result: {
-      ok: true as const,
-      captured: `the main screen, ${thumbnailSize.width}×${thumbnailSize.height}`,
-      note: 'The screenshot is attached as an image.'
-    },
-    attachments: attach(source.thumbnail.toJPEG(JPEG_QUALITY))
+async function wholeScreen(pick = 0) {
+  try {
+    const d = await activeDisplay(pick)
+    const img = await grab(d.display, { width: WIDTH, height: Math.round((WIDTH * d.phys.height) / d.phys.width) })
+    const shot = img.getSize()
+    // Remember how this picture maps to the real screen, for pc_click (physical pixels).
+    shots.set({ what: screenName(d), left: d.phys.x, top: d.phys.y, scale: shot.width / d.phys.width, width: shot.width, height: shot.height })
+    return {
+      result: {
+        ok: true as const,
+        captured: `${screenName(d)}, ${shot.width}×${shot.height}`,
+        note: d.count > 1 ? `The screenshot is attached as an image. It is the screen with the window in front; there are ${d.count} screens: pass screen (1-${d.count}) for another.` : 'The screenshot is attached as an image.'
+      },
+      attachments: attach(img.toJPEG(JPEG_QUALITY))
+    }
+  } catch (err) {
+    return { ok: false as const, error: err instanceof Error ? err.message : String(err) }
   }
 }
 
@@ -229,7 +268,7 @@ export const takeScreenshot: Tool = {
   name: 'take_screenshot',
   family: 'pc-control', // one yes covers looking AND clicking in a PC task
   description:
-    "Take a screenshot and look at it: the user's main screen, or just ONE window if you pass `window` (a title " +
+    "Take a screenshot and look at it: the screen the user is on (the one with the window in front; `screen` = a number for another), or just ONE window if you pass `window` (a title " +
     'or program name, e.g. "Chrome", "VS Code", "report.docx"). Prefer one window when the user means a specific ' +
     'app or tab ("what\'s in this Chrome tab?", "read my VS Code error"): it is sharper and sends less of their ' +
     'desktop. Use it when the user asks what is on their screen, to explain an error, read something shown, or ' +
@@ -240,6 +279,7 @@ export const takeScreenshot: Tool = {
     type: 'object',
     properties: {
       window: { type: 'string', description: 'Optional: a window title or program name. Omit for the whole screen.' },
+      screen: { type: 'integer', minimum: 1, description: 'Optional, with several monitors: which screen, numbered left to right. Default: the one with the window in front.' },
       marks: { type: 'boolean', description: 'Optional, default true: numbered boxes on a window\'s controls. false = a clean picture, if the boxes hide something.' }
     }
   },
@@ -250,10 +290,10 @@ export const takeScreenshot: Tool = {
   describe: (args) =>
     typeof args.window === 'string' && args.window.trim()
       ? `Take a screenshot of the "${args.window.trim()}" window and send it to ${AI_NAME}`
-      : `Take a screenshot of the main screen and send it to ${AI_NAME}`,
+      : `Take a screenshot of ${typeof args.screen === 'number' ? `screen ${args.screen}` : 'the screen'} and send it to ${AI_NAME}`,
   async run(args) {
     const query = typeof args.window === 'string' ? args.window.trim() : ''
-    return query ? oneWindow(query, args.marks !== false) : wholeScreen()
+    return query ? oneWindow(query, args.marks !== false) : wholeScreen(typeof args.screen === 'number' ? args.screen : 0)
   }
 }
 

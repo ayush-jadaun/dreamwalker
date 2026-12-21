@@ -75,7 +75,7 @@ const PRIVATE_FLAG: Record<string, string> = { chrome: '--incognito', edge: '--i
 let lastBrowser: { browser: string; incognito: boolean } | null = null
 // Set by index.ts: open through the Orbi browser extension when that browser has it (exact tab control, waits
 // for the page to load). Returns null when no browser with the extension fits, then the usual way is used.
-let viaExtension: ((url: string, browser: string | undefined, current: boolean) => Promise<Record<string, unknown> | null>) | null = null
+let viaExtension: ((url: string, browser: string | undefined, mode: 'reuse' | 'new' | 'current') => Promise<Record<string, unknown> | null>) | null = null
 export function openThroughExtension(fn: typeof viaExtension): void {
   viaExtension = fn
 }
@@ -94,7 +94,8 @@ export const openUrl: Tool = {
     '(the default). Use YouTube only when the user says YouTube or video: ' +
     'https://www.youtube.com/results?search_query=... (to PLAY a YouTube video, use play_youtube). ' +
     'tab: "current" loads it in the browser window the user sees (the one you opened last), for "in the same ' +
-    'window / in it / there / on this window"; otherwise it opens a new tab or window. To SEARCH YouTube in a window ' +
+    'window / in it / there / on this window"; tab: "new" always opens a new tab. Otherwise, if that site is already ' +
+    'open in a tab it switches to that tab, else it opens a new tab in the browser window already open. To SEARCH YouTube in a window ' +
     'that is open, use this with https://www.youtube.com/results?search_query=... and tab: "current" (not typing).',
   parameters: {
     type: 'object',
@@ -127,10 +128,14 @@ export const openUrl: Tool = {
 
     if (viaExtension && !args.incognito) {
       const named = str(args.browser) && str(args.browser) !== 'default' ? str(args.browser) : lastBrowser?.browser
-      const r = await viaExtension(url.href, named, args.tab === 'current').catch(() => null)
+      const mode = args.tab === 'current' ? 'current' : args.tab === 'new' ? 'new' : 'reuse'
+      const r = await viaExtension(url.href, named, mode).catch(() => null)
       if (r?.ok) {
         lastBrowser = { browser: String(r.browser), incognito: false }
-        return { ok: true, opened: String(r.url ?? url.href), title: r.title, where: `${args.tab === 'current' ? 'the current' : 'a new'} ${String(r.browser)} tab (loaded)` }
+        const where = r.reused
+          ? `switched to the ${String(r.browser)} tab that already had it open (no new tab; tab: "new" forces one)`
+          : `${mode === 'current' ? 'the current' : 'a new'} ${String(r.browser)} tab in the window already open (loaded)`
+        return { ok: true, opened: String(r.url ?? url.href), title: r.title, where }
       }
     }
     // "In the same window": type it into the window in front of the browser used last (or the one named).

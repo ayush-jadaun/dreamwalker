@@ -300,9 +300,36 @@ const OPS = {
     await chrome.tabs.remove(m.tab)
     return { ok: true, closed: t.title }
   },
+  // m.mode: "current" = load it in the tab in front; "new" = always a new tab; "reuse" (default) = switch to a
+  // tab that already shows that site/page, else a new tab. New tabs go into the window used last, never a new
+  // window ("Open Overleaf" landed in a different Opera window than the one the user had open, 2026-12-21).
   async open(m) {
-    let t = m.newTab ? null : await target({}).catch(() => null)
-    t = t ? await chrome.tabs.update(t.id, { url: m.url, active: true }) : await chrome.tabs.create({ url: m.url, active: true })
+    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null)
+    const mode = m.mode || 'reuse'
+    if (mode === 'reuse') {
+      const want = new URL(m.url)
+      const wantPath = want.pathname.replace(/\/$/, '') + want.search
+      const tabs = await chrome.tabs.query({})
+      const same = tabs.find((t) => {
+        try {
+          const u = new URL(t.url || t.pendingUrl || '')
+          return u.host === want.host && (wantPath === '' || (u.pathname.replace(/\/$/, '') + u.search).startsWith(wantPath))
+        } catch {
+          return false
+        }
+      })
+      if (same) {
+        await chrome.tabs.update(same.id, { active: true })
+        await chrome.windows.update(same.windowId, { focused: true })
+        return { ok: true, reused: true, tab: same.id, title: same.title, url: same.url }
+      }
+    }
+    let t = null
+    if (mode === 'current') {
+      const [active] = await chrome.tabs.query({ active: true, ...(win ? { windowId: win.id } : { lastFocusedWindow: true }) })
+      if (active) t = await chrome.tabs.update(active.id, { url: m.url, active: true })
+    }
+    if (!t) t = await chrome.tabs.create({ url: m.url, active: true, ...(win ? { windowId: win.id } : {}) })
     await chrome.windows.update(t.windowId, { focused: true })
     t = await settle(t.id)
     return { ok: true, tab: t.id, title: t.title, url: t.url }

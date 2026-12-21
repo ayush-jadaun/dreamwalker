@@ -112,7 +112,7 @@ const BADGE_HTML = `<!doctype html><meta charset="utf-8"><title>Phone is viewing
 
 function showBadge(onStop: () => void): void {
   if (badge && !badge.isDestroyed()) return
-  const { workArea } = screen.getPrimaryDisplay()
+  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) // the screen the user is on
   const width = 380
   const w = new BrowserWindow({
     width,
