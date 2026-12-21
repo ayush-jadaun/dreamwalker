@@ -10,7 +10,7 @@
 //   switches on caution mode.
 // - Coming in M5 (C3): passwords and keys on screen get blurred locally BEFORE the image leaves.
 
-import { BrowserWindow, desktopCapturer, nativeImage, screen } from 'electron'
+import { app, BrowserWindow, desktopCapturer, nativeImage, screen } from 'electron'
 import { findWindow } from './system'
 import { AI_NAME } from '../config'
 import type { Tool } from './tool'
@@ -19,7 +19,7 @@ import { isMac, NOT_SUPPORTED } from './mac'
 import { frontRect, listElements, parseRect, windowRect } from './pcinput'
 import { lists, parseElementBoxes, shots, type ShotMap } from './pcmap'
 import { drawMarks, legend, planMarks } from './marks'
-import { readFile, rm } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -297,4 +297,61 @@ export const takeScreenshot: Tool = {
   }
 }
 
-export const SCREEN_TOOLS: Tool[] = [takeScreenshot]
+// Orbi's saved screenshots are for sending, not keeping: older than a week = deleted (only .jpg files Orbi made).
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000
+async function pruneOld(dir: string): Promise<void> {
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    if (!/ \d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.jpg$/.test(name)) continue
+    const f = join(dir, name)
+    const st = await stat(f).catch(() => null)
+    if (st?.isFile() && Date.now() - st.mtimeMs > KEEP_MS) await rm(f, { force: true }).catch(() => undefined)
+  }
+}
+
+// "Screenshot VS Code and send it to Rahul on WhatsApp": take_screenshot is only for Orbi's own eyes, so a picture
+// for a PERSON is saved as a file first, then sent with whatever sends files (whatsapp_send, send_email, ...).
+export const saveScreenshot: Tool = {
+  name: 'save_screenshot',
+  description:
+    'Save a screenshot as a picture file (Pictures\\Orbi Screenshots, deleted after 7 days) and return its path, so it can be SENT or used: ' +
+    'pass that path to whatsapp_send (file), send_email (attach), send_to_phone (path) or claude_code. Use it when the ' +
+    'user wants a screenshot sent somewhere or kept. `window` = just one app/window (e.g. "VS Code", "Chrome"); ' +
+    'otherwise the screen the user is on (`screen` = a number for another). Saving asks nothing; the send step checks as usual.',
+  parameters: {
+    type: 'object',
+    properties: {
+      window: { type: 'string', description: 'Optional: a window title or program name. Omit for the whole screen.' },
+      screen: { type: 'integer', minimum: 1, description: 'Optional, with several monitors: which screen. Default: the one with the window in front.' }
+    }
+  },
+  risk: 'low',
+  effect: 'write', // a file in the user's Pictures; nothing leaves the laptop here
+  harmless: true,
+  describe: (args) =>
+    `Save a screenshot of ${typeof args.window === 'string' && args.window.trim() ? `the "${args.window.trim()}" window` : typeof args.screen === 'number' ? `screen ${args.screen}` : 'the screen'} to Pictures`,
+  async run(args) {
+    try {
+      const one = typeof args.window === 'string' ? args.window.trim() : ''
+      let jpeg: Buffer
+      let what = 'the screen'
+      if (one) {
+        const w = await windowJpeg(one)
+        jpeg = w.jpeg
+        what = w.name
+      } else jpeg = (await screenFrame(0, 90, typeof args.screen === 'number' ? args.screen : 0)).jpeg // full size, for a person
+      // Its own folder: Windows' Win+PrtScn pictures live in Pictures\Screenshots and are never touched.
+      const dir = join(app.getPath('pictures'), 'Orbi Screenshots')
+      await mkdir(dir, { recursive: true })
+      await pruneOld(dir)
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
+      const label = what.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40) || 'Screen'
+      const file = join(dir, `${label} ${stamp}.jpg`)
+      await writeFile(file, jpeg)
+      return { ok: true, path: file, captured: what, note: 'Saved. To send it, pass this path to the sending tool.' }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+}
+
+export const SCREEN_TOOLS: Tool[] = [takeScreenshot, saveScreenshot]
