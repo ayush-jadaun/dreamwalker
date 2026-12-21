@@ -1,6 +1,9 @@
 // Web pages through the Orbi browser extension (browserLink.ts): the real page's links, buttons and boxes
 // by id, and real clicks and keys at their exact spot. Exact where pc_ui_elements + screenshots guess.
+import { stat } from 'node:fs/promises'
+import { basename } from 'node:path'
 import type { BrowserLink } from '../browserLink'
+import { resolveInside } from './files'
 import { isRiskyName, matchElements } from './pcmap'
 import type { Tool, ToolResult } from './tool'
 
@@ -26,10 +29,10 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
     const page = read.get(str(args.browser) || link()?.browsers()[0] || '')
     return page?.items.find((e) => e.id === args.element)
   }
-  const call = async (op: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<Record<string, unknown> & { ok: boolean; browser: string }> => {
+  const call = async (op: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}, timeoutMs?: number): Promise<Record<string, unknown> & { ok: boolean; browser: string }> => {
     const l = link()
     if (!l) return { ok: false, browser: '', error: 'The browser link is not running.' }
-    return l.request(op, extra, str(args.browser) || undefined)
+    return l.request(op, extra, str(args.browser) || undefined, timeoutMs)
   }
   const result = (r: Record<string, unknown>): ToolResult => (r.ok ? ({ ...r, ok: true } as ToolResult) : { ok: false, error: String(r.error ?? 'failed') })
 
@@ -157,5 +160,75 @@ export function browserTools(link: () => BrowserLink | null): Tool[] {
     }
   }
 
-  return [tabs, readPage, click, type]
+  // ── WhatsApp (WhatsApp Web through the extension). PRIVATE: nothing of it is logged or saved (tool.ts). ──
+  // The exact chat is found BEFORE asking (describe), so the question names the real chat ("API Team", not
+  // just "api"); the extension sends only if that same chat is open at the moment of sending.
+  const resolved = new Map<string, { chat: string; file?: string }>()
+  const keyOf = (args: Record<string, unknown>): string => JSON.stringify([args.chat, args.text, args.file])
+
+  const waSend: Tool = {
+    name: 'whatsapp_send',
+    description:
+      'Send a WhatsApp message and/or a file (PDF, photo, document) to a chat, by the chat\'s name, from this PC ' +
+      '(WhatsApp Web in the browser; it opens the chat itself). `file` = a path on this PC (find it first with ' +
+      'find_files / list_folder). With a file, `text` is its caption. Always asks the user first, naming the exact chat. ' +
+      'If several chats match, ask the user which one. Use this, never the WhatsApp app or screenshots, and never ' +
+      'send_to_phone, for "send X to someone on WhatsApp".',
+    parameters: {
+      type: 'object',
+      properties: { chat: { type: 'string' }, text: { type: 'string' }, file: { type: 'string' }, browser: BROWSER },
+      required: ['chat']
+    },
+    risk: 'high',
+    effect: 'upload', // sends to another person
+    privateData: true,
+    privateSentence: 'Send a WhatsApp message',
+    async describe(args) {
+      const chat = str(args.chat)
+      const text = typeof args.text === 'string' ? args.text : ''
+      if (!chat) throw new Error('Which chat? Give the contact or group name.')
+      if (!text.trim() && !args.file) throw new Error('Nothing to send: give text and/or a file.')
+      if (text.length > 4000) throw new Error('That message is too long (max 4000 characters).')
+      let file: string | undefined
+      if (args.file) {
+        file = await resolveInside(args.file, true)
+        const st = await stat(file)
+        if (!st.isFile()) throw new Error('That is a folder, not a file.')
+        if (st.size > 100 * 1024 * 1024) throw new Error('That file is over 100 MB.')
+      }
+      const r = await call('wa', args, { action: 'open', chat })
+      if (!r.ok) throw new Error(String(r.error ?? "Couldn't open that chat."))
+      const exact = String(r.chat)
+      resolved.set(keyOf(args), { chat: exact, file })
+      const what = [file ? `the file "${basename(file)}"` : '', text.trim() ? `${file ? 'with ' : ''}"${text.trim().slice(0, 300)}"` : ''].filter(Boolean).join(' ')
+      return `Send ${what} to "${exact}" on WhatsApp`
+    },
+    async run(args) {
+      const r0 = resolved.get(keyOf(args))
+      if (!r0) return { ok: false, error: 'Open the chat first (call whatsapp_send again).' }
+      resolved.delete(keyOf(args))
+      const r = await call('wa', args, { action: 'send', expect: r0.chat, text: typeof args.text === 'string' ? args.text : '', file: r0.file }, 90_000)
+      return r.ok ? { ok: true, sentTo: r0.chat, note: 'It shows in the chat as sent.' } : { ok: false, error: String(r.error ?? 'failed') }
+    }
+  }
+
+  const waRead: Tool = {
+    name: 'whatsapp_read',
+    description:
+      'Read WhatsApp (WhatsApp Web in the browser): without `chat`, the chat list with unread counts; with `chat`, ' +
+      'its latest messages (`count`, default 15). Private: tell the user what they asked about; do not repeat ' +
+      'messages they did not ask for.',
+    parameters: { type: 'object', properties: { chat: { type: 'string' }, count: { type: 'integer', minimum: 1, maximum: 50 }, browser: BROWSER } },
+    risk: 'low',
+    effect: 'read',
+    untrustedOutput: true, // other people's words
+    privateData: true,
+    privateSentence: 'Read WhatsApp',
+    async run(args) {
+      const r = await call('wa', args, { action: 'read', chat: str(args.chat), count: typeof args.count === 'number' ? args.count : 15 }, 45_000)
+      return result(r)
+    }
+  }
+
+  return [tabs, readPage, click, type, waSend, waRead]
 }

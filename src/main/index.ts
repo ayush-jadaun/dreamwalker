@@ -2,7 +2,7 @@
 // Later the Link, Brain, Gatekeeper, Hands and Ledger all live under src/main/.
 
 import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, powerSaveBlocker, session, shell } from 'electron'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import os from 'node:os'
@@ -877,7 +877,7 @@ function saveSessionNow(): void {
   if (!sessionFile) return
   try {
     const tmp = `${sessionFile}.tmp` // atomic write, same as settings.ts
-    writeFileSync(tmp, JSON.stringify({ savedAt: Date.now(), events: timeline.list() }))
+    writeFileSync(tmp, JSON.stringify({ savedAt: Date.now(), events: timeline.forDisk() })) // private (WhatsApp) speech blanked
     renameSync(tmp, sessionFile)
   } catch (err) {
     console.error(`[session] couldn't save: ${errorMessage(err)}`)
@@ -1158,9 +1158,11 @@ function releaseCommand(): void {
 // Every confirmation goes through here, so the face shows "needs you" and the timeline records it.
 const CONFIRM_TITLE = 'Dreamwalker needs your OK' // the dialog's title (gatekeeper/confirm.ts); Home's "Review" finds it by this
 let askingParented = false // was the dialog attached to the main window (then focusing the window shows it)?
-async function askUser(id: string, req: ConfirmRequest, meta: { tool?: string; risk?: 'low' | 'high'; untrusted?: string | null } = {}): Promise<Answer> {
+async function askUser(id: string, req: ConfirmRequest, meta: { tool?: string; risk?: 'low' | 'high'; untrusted?: string | null; record?: string } = {}): Promise<Answer> {
   asking = { action: req.action, irreversible: req.irreversible === true }
-  timeline.confirmAsked(id, req.action, req.reason, req.undoable, { ...meta, irreversible: req.irreversible === true })
+  // `record`: what the timeline keeps instead of the action (private tools: the dialog shows the real message, the record doesn't).
+  const { record, ...rest } = meta
+  timeline.confirmAsked(id, record ?? req.action, req.reason, req.undoable, { ...rest, irreversible: req.irreversible === true })
   askingParented = mainWindow?.isVisible() ?? false
   answers?.reset() // only what's said AFTER the question counts
   refreshPresence()
@@ -1293,17 +1295,23 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
   // The timeline card appears once the action is past the gate, so an "asked first" record comes
   // BEFORE the action it asked about (or the card appears right away when nothing needs asking).
   let carded = false
+  const secret = findTool(call.name)?.privateData === true
+  const privateSentence = findTool(call.name)?.privateSentence ?? humanize(call.name)
+  if (secret) timeline.markPrivate()
   const card = (): void => {
     if (carded) return
     carded = true
-    timeline.toolStarted(call.id, call.name, call.args, sentence)
+    if (secret) timeline.toolStarted(call.id, call.name, {}, privateSentence)
+    else timeline.toolStarted(call.id, call.name, call.args, sentence)
   }
   const report = (status: ToolActivity['status'], result?: ToolResult): void =>
     emitToolActivity({ callId: call.id, name: call.name, args: call.args, status, result, at: Date.now() })
   const answer = (result: ToolResult, attachments?: ToolOutcome['attachments'], denied = false): ToolCallResult => {
     // ponytail: masks any 32+ char token-like run (also long ids); a short password still gets logged.
     const mask = (s: string): string => s.replace(/[A-Za-z0-9_\-]{32,}/g, '‹redacted›')
-    console.log(`[tools] ${call.name}(${mask(JSON.stringify(call.args))}) → ${mask(JSON.stringify(result))}${attachments?.length ? ` + ${attachments.length} attachment(s)` : ''}`)
+    if (secret) timeline.markPrivate() // the reply that follows is about it: private too
+    if (secret) console.log(`[tools] ${call.name}(private) → ${result.ok ? 'ok' : 'failed'}`)
+    else console.log(`[tools] ${call.name}(${mask(JSON.stringify(call.args))}) → ${mask(JSON.stringify(result))}${attachments?.length ? ` + ${attachments.length} attachment(s)` : ''}`)
     // The user just heard which tasks are done: don't announce them again later.
     if (call.name === 'list_tasks' && result.ok && Array.isArray(result.tasks)) {
       const told = new Set((result.tasks as { id: number; status: string }[]).filter((t) => t.status !== 'running').map((t) => t.id))
@@ -1315,12 +1323,12 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
       status: result.ok ? 'done' : denied ? 'denied' : 'failed',
       ms: Date.now() - startedAt,
       verified: (result as Record<string, unknown>).verified === true,
-      error: result.ok ? undefined : String(result.error ?? 'failed'),
+      error: result.ok ? undefined : secret ? 'failed (details are private)' : String(result.error ?? 'failed'),
       ledgerId: entryId,
       undoable
     })
     if (activeTool === call.name) activeTool = null
-    if (result.ok && findTool(call.name)?.effect !== 'read') lastAction = { text: sentence, at: Date.now() }
+    if (result.ok && findTool(call.name)?.effect !== 'read') lastAction = { text: secret ? privateSentence : sentence, at: Date.now() }
     refreshPresence()
     const parts = attachments?.map((a) => ({ inlineData: { mimeType: a.mimeType, data: a.data } }))
     return { id: call.id, name: call.name, response: result, ...(parts?.length ? { parts } : {}) }
@@ -1338,7 +1346,8 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
   // Return what happened the first time; don't do it again, and don't ask again either. If something
   // else happened in between (look → tap → look), it's a NEW action (RetryGuard). Reads are exempt.
   const { key: idemKey, retry } = ctx.guard.check(
-    idempotencyKey(ctx.id, tool.name, call.args),
+    // Private tools: the key (stored in the Ledger) holds a hash, not the message.
+    idempotencyKey(ctx.id, tool.name, secret ? { private: createHash('sha256').update(JSON.stringify(call.args)).digest('hex') } : call.args),
     // A screenshot only shows Gemini the screen, and the screen changes: a repeat must take a NEW picture.
     // Blocking it as "already done" sent no image, and Gemini asked again and again (2026-10-27).
     tool.effect === 'read' || tool.modelOnly === true
@@ -1391,14 +1400,14 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
   entryId = ledger?.begin({
     callId: call.id,
     tool: tool.name,
-    args: call.args,
+    args: secret ? {} : call.args,
     risk,
-    description,
+    description: secret ? privateSentence : description,
     source: ctx.source,
     idemKey
   })
   const record = (status: 'done' | 'failed' | 'denied', result: ToolResult, undo?: unknown): void => {
-    if (entryId !== undefined) ledger?.finish(entryId, status, result, undo ?? null)
+    if (entryId !== undefined) ledger?.finish(entryId, status, secret ? { ok: result.ok } : result, secret ? null : (undo ?? null))
   }
 
   if (decision.verdict === 'deny') {
@@ -1414,7 +1423,7 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
     const reason = decision.reason
     const turn = askQueue.then(() => {
       if (coveredByGrant(tool, risk, ctx.grants)) return 'covered' as const
-      console.log(`[gatekeeper] asking: "${description}" (${reason})`)
+      console.log(`[gatekeeper] asking: "${secret ? privateSentence : description}" (${reason})`)
       return askUser(
         `ask-${call.id}`,
         {
@@ -1429,7 +1438,7 @@ async function runTool(call: ToolCallRequest, ctx: RequestContext = current, pro
                 ? `Yes also lets it keep looking, clicking and typing on this PC ${ctx.source === 'remote' ? 'for the next 10 minutes' : 'for the rest of this task'}. Buttons like Send, Pay, Buy or Delete still ask.`
                 : undefined
         },
-        { tool: tool.name, risk, untrusted: ctx.tainted ? sourceWords(ctx.taintedBy) : null }
+        { tool: tool.name, risk, untrusted: ctx.tainted ? sourceWords(ctx.taintedBy) : null, ...(secret ? { record: privateSentence } : {}) }
       )
     })
     askQueue = turn.catch(() => undefined)

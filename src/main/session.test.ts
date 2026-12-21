@@ -141,3 +141,24 @@ describe("today's earlier conversations", () => {
   })
   it('nothing earlier today: no divider', () => assert.deepEqual(earlierToday([{ name: 'a', events: [ev('s1', yesterday)] }], noon), []))
 })
+
+describe('private (WhatsApp) speech', () => {
+  it('is shown live but blanked on disk, from the asking line on, for 2 minutes', () => {
+    let t = 1000
+    const log = new SessionLog(() => {}, () => t)
+    log.typed('what time is it')
+    log.heard('model', 'Ten.')
+    t += 20_000
+    log.typed('send hi to mom on whatsapp')
+    log.markPrivate()
+    log.heard('model', 'Sent "hi" to Mom.')
+    t += 60_000
+    log.typed('and to dad')
+    t += 200_000
+    log.typed('open youtube')
+    const live = log.list().map((e) => ('text' in e ? e.text : ''))
+    assert.ok(live.includes('send hi to mom on whatsapp')) // the screen still shows it
+    const disk = log.forDisk().map((e) => ('text' in e ? e.text : ''))
+    assert.deepEqual(disk, ['what time is it', 'Ten.', '(private: about WhatsApp, not saved)', '(private: about WhatsApp, not saved)', '(private: about WhatsApp, not saved)', 'open youtube'])
+  })
+})

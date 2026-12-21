@@ -22,6 +22,10 @@ export class SessionLog {
   private lastSpeechAt = 0
   private readonly onChange: (event: SessionEvent) => void
   private readonly now: () => number
+  private privateUntil = 0 // speech until then is private (a WhatsApp request): see markPrivate
+  private get privateOn(): boolean {
+    return this.now() < this.privateUntil
+  }
 
   // `saved`: the events of a recent session read back from disk (main/index.ts), so a restart keeps
   // the timeline. New ids continue after the highest saved one.
@@ -54,20 +58,39 @@ export class SessionLog {
       at - this.lastSpeechAt < GLUE_MS
     this.lastSpeechAt = at
     if (glue) {
-      this.replace({ ...last, text: last.text + text } as SessionEvent)
+      this.replace({ ...last, text: last.text + text, ...(this.privateOn ? { private: true } : {}) } as SessionEvent)
       return
     }
+    const p = this.privateOn ? { private: true as const } : {}
     this.add(
       kind === 'you'
-        ? { kind, id: this.id(), at, text: text.trimStart(), via: 'voice' }
-        : { kind, id: this.id(), at, text: text.trimStart() }
+        ? { kind, id: this.id(), at, text: text.trimStart(), via: 'voice', ...p }
+        : { kind, id: this.id(), at, text: text.trimStart(), ...p }
     )
+  }
+
+  // A private tool ran: the request that asked for it (from the user's last line on) and everything said in
+  // the next 2 minutes is private (the reply about it, follow-ups; over-marking is the safe side). It still
+  // shows live; it is blanked when saved (forDisk).
+  markPrivate(): void {
+    this.privateUntil = this.now() + 120_000
+    let i = this.events.length - 1
+    while (i >= 0 && this.events[i].kind !== 'you') i--
+    for (let j = Math.max(0, i); j < this.events.length; j++) {
+      const e = this.events[j]
+      if ((e.kind === 'you' || e.kind === 'agent') && !e.private) this.replace({ ...e, private: true })
+    }
+  }
+
+  // What goes to disk: private speech blanked.
+  forDisk(): SessionEvent[] {
+    return this.events.map((e) => ((e.kind === 'you' || e.kind === 'agent') && e.private ? { ...e, text: '(private: about WhatsApp, not saved)' } : e))
   }
 
   // Typed text is always its own line.
   typed(text: string): void {
     this.lastSpeechAt = 0
-    this.add({ kind: 'you', id: this.id(), at: this.now(), text, via: 'text' })
+    this.add({ kind: 'you', id: this.id(), at: this.now(), text, via: 'text', ...(this.privateOn ? { private: true as const } : {}) })
   }
 
   toolStarted(callId: string, tool: string, args: Record<string, unknown>, sentence = humanize(tool)): void {

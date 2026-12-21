@@ -290,8 +290,8 @@ export interface TaskInfo {
 
 // One entry of the session timeline (Home). Main keeps the list, so a reloaded page gets it back.
 export type SessionEvent =
-  | { kind: 'you'; id: string; at: number; text: string; via: 'voice' | 'text' }
-  | { kind: 'agent'; id: string; at: number; text: string }
+  | { kind: 'you'; id: string; at: number; text: string; via: 'voice' | 'text'; private?: true }
+  | { kind: 'agent'; id: string; at: number; text: string; private?: true }
   | {
       kind: 'tool'
       id: string // the call id

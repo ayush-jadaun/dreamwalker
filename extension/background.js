@@ -284,8 +284,242 @@ function pageDom(id, action, text, replace, enter) {
   return { done: true }
 }
 
+// ── WhatsApp Web ──────────────────────────────────────────────────────────────────────────────
+// The desktop app shows Windows nothing (every element search came back empty, 2026-12-20); web.whatsapp.com
+// is a real page. Its markup changes now and then, so everything is found by ARIA labels/roles and titles,
+// with a couple of fallbacks, and every step is checked (the chat header, the sent bubble).
+function pageWa(action, arg) {
+  const q = (sel, root) => (root || document).querySelector(sel)
+  const qa = (sel, root) => [...(root || document).querySelectorAll(sel)]
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+  const center = (e) => {
+    e.scrollIntoView({ block: 'center', behavior: 'instant' })
+    const r = e.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }
+  const side = q('#pane-side') || q('[aria-label="Chat list"]') || q('[aria-label*="Chat list" i]')
+  const search = () =>
+    q('#side [contenteditable="true"]') || q('[contenteditable="true"][aria-label*="Search" i]') || q('input[aria-label*="Search" i]') || q('[role="textbox"][aria-label*="Search" i]')
+  const main = q('#main')
+  const header = () => (main ? clean((q('header span[title]', main) || {}).title || (q('header', main) || {}).innerText || '') : '')
+  const composer = () => main && (q('footer [contenteditable="true"]', main) || q('[contenteditable="true"][aria-label*="message" i]', main))
+  const focusAll = (e) => {
+    e.focus()
+    if (e.isContentEditable) {
+      const s = getSelection()
+      s.removeAllRanges()
+      const range = document.createRange()
+      range.selectNodeContents(e)
+      s.addRange(range)
+    } else if (e.select) e.select()
+  }
+  const rows = () => (side ? qa('[role="listitem"], [role="row"], [role="gridcell"]', side) : [])
+  const titleOf = (row) => clean((q('span[title]', row) || {}).title || '')
+  const outgoing = () => (main ? qa('.message-out', main) : [])
+
+  if (action === 'state') {
+    const qr = !!(q('canvas[aria-label*="Scan" i]') || q('[data-ref] canvas') || q('div[data-ref]'))
+    return { loggedIn: !!(side || search()), qr }
+  }
+  if (action === 'search') {
+    const box = search()
+    if (!box) return { error: 'no search box' }
+    focusAll(box)
+    return { ok: true }
+  }
+  if (action === 'results') {
+    // Rows of the search results with their chat title; exact name first, then starts-with, then contains.
+    const want = clean(arg).toLowerCase()
+    const seen = new Set()
+    const found = []
+    for (const row of rows()) {
+      const t = titleOf(row)
+      if (!t || seen.has(t)) continue
+      seen.add(t)
+      const l = t.toLowerCase()
+      const rank = l === want ? 3 : l.startsWith(want) ? 2 : l.includes(want) ? 1 : 0
+      if (rank) found.push({ title: t, rank, row })
+    }
+    found.sort((a, b) => b.rank - a.rank)
+    const exact = found.filter((f) => f.rank === 3)
+    const pick = exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null
+    return { titles: found.slice(0, 8).map((f) => f.title), pick: pick ? { title: pick.title, ...center(pick.row) } : null }
+  }
+  if (action === 'header') return { title: header() }
+  if (action === 'composer') {
+    const box = composer()
+    if (!box) return { error: 'no message box' }
+    focusAll(box)
+    return { ok: true, count: outgoing().length }
+  }
+  if (action === 'lastOut') {
+    const all = outgoing()
+    const last = all[all.length - 1]
+    return { count: all.length, text: last ? clean(last.innerText).slice(0, 300) : '' }
+  }
+  if (action === 'attach') {
+    const btn = main && (q('footer [aria-label="Attach"]', main) || q('footer [title="Attach"]', main) || q('footer span[data-icon*="plus"]', main) || q('footer span[data-icon*="attach"]', main))
+    if (!btn) return { error: 'no attach button' }
+    return center(btn.closest('button, [role="button"]') || btn)
+  }
+  if (action === 'fileInput') {
+    // The document input takes any file; the photos one only images/videos.
+    const inputs = qa('input[type="file"]')
+    const media = /\.(jpe?g|png|gif|webp|mp4|3gp|mov)$/i.test(arg)
+    const i = inputs.findIndex((x) => (media ? /image|video/.test(x.accept) : !x.accept || x.accept === '*' || !/^(image|video)/.test(x.accept)))
+    return { index: i, count: inputs.length }
+  }
+  if (action === 'caption') {
+    const box = q('[contenteditable="true"][aria-label*="caption" i]') || q('[role="textbox"][aria-label*="caption" i]')
+    if (!box) return { error: 'no caption box' }
+    focusAll(box)
+    return { ok: true }
+  }
+  if (action === 'sendButton') {
+    const btn = q('[aria-label="Send"][role="button"]') || q('div[role="button"][aria-label*="Send" i]') || q('span[data-icon="send"]') || q('span[data-icon*="send"]')
+    return btn ? center(btn.closest('[role="button"], button') || btn) : { error: 'no send button' }
+  }
+  if (action === 'messages') {
+    const items = main ? qa('[data-pre-plain-text]', main) : []
+    return {
+      chat: header(),
+      messages: items.slice(-Math.max(1, Math.min(50, arg || 15))).map((m) => {
+        const meta = m.getAttribute('data-pre-plain-text') || '' // "[10:32, 21/12/2026] Name: "
+        const mm = /^\[([^\]]+)\]\s*(.*?):\s*$/.exec(meta)
+        return { time: mm ? mm[1] : '', from: mm ? mm[2] : '', text: clean(m.innerText).slice(0, 600) }
+      })
+    }
+  }
+  if (action === 'chats') {
+    return {
+      chats: rows()
+        .map((row) => {
+          const title = titleOf(row)
+          const badge = q('[aria-label*="unread" i]', row)
+          return title && { chat: title, unread: badge ? parseInt(badge.getAttribute('aria-label'), 10) || 1 : 0, last: clean(row.innerText).replace(title, '').slice(0, 120) }
+        })
+        .filter(Boolean)
+        .slice(0, 30)
+    }
+  }
+  return { error: 'unknown' }
+}
+
+async function waTab() {
+  const [t] = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' })
+  let tab = t
+  if (!tab) {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null)
+    tab = await chrome.tabs.create({ url: 'https://web.whatsapp.com/', active: true, ...(win ? { windowId: win.id } : {}) })
+  } else {
+    await chrome.tabs.update(tab.id, { active: true })
+  }
+  await chrome.windows.update(tab.windowId, { focused: true })
+  // WhatsApp Web takes a while to load its chats.
+  for (let i = 0; i < 60; i++) {
+    const s = await inPage(tab.id, pageWa, ['state']).catch(() => null)
+    if (s && s.loggedIn) return tab
+    if (s && s.qr && i > 6) throw new Error('WhatsApp Web is not logged in: the user has to scan the QR code in the browser once (WhatsApp on the phone → Linked devices).')
+    await sleep(500)
+  }
+  throw new Error("WhatsApp Web didn't finish loading.")
+}
+
+async function waOpenChat(tab, chat) {
+  const now = await inPage(tab.id, pageWa, ['header'])
+  if (now.title && now.title.toLowerCase() === chat.toLowerCase()) return { title: now.title }
+  const s = await inPage(tab.id, pageWa, ['search'])
+  if (s.error) throw new Error("Couldn't find WhatsApp's search box.")
+  await attach(tab.id)
+  await cdp(tab.id, 'Input.insertText', { text: chat })
+  let r = null
+  for (let i = 0; i < 10; i++) {
+    await sleep(400)
+    r = await inPage(tab.id, pageWa, ['results', chat])
+    if (r.pick) break
+  }
+  if (!r || !r.pick) {
+    return r && r.titles.length
+      ? { error: `Several chats match "${chat}": ${r.titles.join(', ')}. Ask the user which one.`, choices: r.titles }
+      : { error: `No WhatsApp chat matches "${chat}".` }
+  }
+  await realClick(tab.id, r.pick.x, r.pick.y)
+  for (let i = 0; i < 10; i++) {
+    await sleep(300)
+    const h = await inPage(tab.id, pageWa, ['header'])
+    if (h.title && h.title.toLowerCase() === r.pick.title.toLowerCase()) return { title: h.title }
+  }
+  return { error: `Clicked "${r.pick.title}" but that chat didn't open.` }
+}
+
+const WA = {
+  async open(m) {
+    const tab = await waTab()
+    const c = await waOpenChat(tab, m.chat)
+    return c.error ? { ok: false, error: c.error, choices: c.choices } : { ok: true, chat: c.title }
+  },
+  async read(m) {
+    const tab = await waTab()
+    if (!m.chat) return { ok: true, ...(await inPage(tab.id, pageWa, ['chats'])) }
+    const c = await waOpenChat(tab, m.chat)
+    if (c.error) return { ok: false, error: c.error, choices: c.choices }
+    await sleep(600)
+    return { ok: true, ...(await inPage(tab.id, pageWa, ['messages', m.count || 15])) }
+  },
+  async send(m) {
+    const tab = await waTab()
+    // The chat must be exactly the one the user approved; never send anywhere else.
+    const h = await inPage(tab.id, pageWa, ['header'])
+    if (!h.title || h.title !== m.expect) {
+      const c = await waOpenChat(tab, m.expect)
+      if (c.error || c.title !== m.expect) return { ok: false, error: `The open chat is "${h.title || 'none'}", not "${m.expect}", so nothing was sent.` }
+    }
+    const before = await inPage(tab.id, pageWa, ['lastOut'])
+    await attach(tab.id)
+    if (m.file) {
+      const a = await inPage(tab.id, pageWa, ['attach'])
+      if (a.error) return { ok: false, error: "Couldn't find WhatsApp's attach button." }
+      await realClick(tab.id, a.x, a.y)
+      await sleep(700)
+      const fi = await inPage(tab.id, pageWa, ['fileInput', m.file])
+      if (fi.index < 0) return { ok: false, error: "Couldn't find WhatsApp's file picker." }
+      const ev = await cdp(tab.id, 'Runtime.evaluate', { expression: `document.querySelectorAll('input[type="file"]')[${Number(fi.index)}]` })
+      await cdp(tab.id, 'DOM.setFileInputFiles', { files: [m.file], objectId: ev.result.objectId })
+      let btn = null
+      for (let i = 0; i < 25; i++) {
+        await sleep(400)
+        btn = await inPage(tab.id, pageWa, ['sendButton'])
+        if (!btn.error) break
+      }
+      if (!btn || btn.error) return { ok: false, error: "The file didn't open in WhatsApp's send preview." }
+      if (m.text) {
+        const cap = await inPage(tab.id, pageWa, ['caption'])
+        if (!cap.error) await cdp(tab.id, 'Input.insertText', { text: m.text })
+      }
+      await realClick(tab.id, btn.x, btn.y)
+    } else {
+      const c = await inPage(tab.id, pageWa, ['composer'])
+      if (c.error) return { ok: false, error: "Couldn't find the message box." }
+      // Lines become Shift+Enter in WhatsApp; insertText keeps them as line breaks in the box.
+      await cdp(tab.id, 'Input.insertText', { text: m.text })
+      await realKey(tab.id, 'Enter')
+    }
+    // Check it really appeared as a sent message.
+    for (let i = 0; i < 30; i++) {
+      await sleep(500)
+      const after = await inPage(tab.id, pageWa, ['lastOut'])
+      if (after.count > before.count) return { ok: true, chat: m.expect, sent: true, shows: after.text }
+    }
+    return { ok: false, error: `Pressed send, but no new message showed up in "${m.expect}" within 15 s. Check WhatsApp before trying again (it may still be uploading).` }
+  }
+}
+
 // ── What Dreamwalker can ask for ─────────────────────────────────────────────────────────────
 const OPS = {
+  async wa(m) {
+    const f = WA[m.action]
+    return f ? f(m) : { ok: false, error: 'unknown WhatsApp action' }
+  },
   async tabs() {
     const tabs = await chrome.tabs.query({})
     return { ok: true, tabs: tabs.slice(0, 80).map((t) => ({ tab: t.id, title: t.title, url: t.url, active: t.active, window: t.windowId })) }

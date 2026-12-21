@@ -47,6 +47,11 @@ export interface Tool {
   // Tools that work together on one thing (e.g. 'phone-control': look at the phone, tap, press). After
   // the user says yes to one of them, the family's LOW-risk tools don't ask again in the same request.
   family?: string
+  // PRIVATE (WhatsApp): its arguments, results and the conversation around it are never written anywhere:
+  // not the log, not the Ledger, not the session file (so not the memory notes either). `privateSentence`
+  // is all that is kept ("Sent a WhatsApp message").
+  privateData?: boolean
+  privateSentence?: string
   // Plain words for the confirmation dialog and the ledger: "Move report.pdf (2.1 MB) to Dreamwalker's
   // trash". May look things up (file sizes...), but must not change anything.
   // It's ALSO the pre-check: throw if the action can't happen (outside the fence, file missing...).
