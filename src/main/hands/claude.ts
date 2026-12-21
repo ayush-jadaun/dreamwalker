@@ -195,7 +195,19 @@ export function foldersUnder(roots: string[], depth = 2): string[] {
 /** "dreamwalker", "fit track", "hackathons dreamwalker", "e/hackathons/dreamwalker" or a full path → an existing
  *  folder. Folders used with Claude Code before win; then the drives and usual places are searched. Throws with
  *  the closest names if unsure. Spoken names arrive garbled ("haathon", "fit track"), so matching is fuzzy. */
-export function findProject(query: string, known: string[] = knownProjects(), extra: () => string[] = () => foldersUnder(searchRoots())): string {
+/** When Claude Code last worked in a folder (its newest transcript in ~/.claude/projects), 0 if never. */
+export function claudeLastUsed(dir: string): number {
+  const folder = resolve(homedir(), '.claude', 'projects', resolve(dir).replace(/[^A-Za-z0-9]/g, '-'))
+  let newest = 0
+  try {
+    for (const f of readdirSync(folder)) newest = Math.max(newest, statSync(resolve(folder, f)).mtimeMs)
+  } catch {
+    /* never used */
+  }
+  return newest
+}
+
+export function findProject(query: string, known: string[] = knownProjects(), extra: () => string[] = () => foldersUnder(searchRoots()), lastUsed: (dir: string) => number = claudeLastUsed): string {
   let q = query.trim().replace(/^["']|["']$/g, '')
   if (!q) throw new Error('Which project? Give its folder name or full path.')
   q = q.replace(/^([a-z])[:]?[\\/]/i, (_m, d: string) => `${d.toUpperCase()}:/`) // "e/hackathons" → "E:/hackathons"
@@ -229,6 +241,12 @@ export function findProject(query: string, known: string[] = knownProjects(), ex
   if (found.length > 1) {
     const before = found.filter((f) => used.some((u) => resolve(u).toLowerCase() === resolve(f).toLowerCase()))
     if (before.length === 1) found = before
+    // Still a tie (both used, "fitrack" on D: and E:): the one Claude worked in most recently. Orbi asked
+    // "E or D?" on every fitrack message (2026-12-21).
+    if (found.length > 1) {
+      const recent = found.map((p) => ({ p, at: lastUsed(p) })).sort((a, b) => b.at - a.at)
+      if (recent[0].at > 0 && recent[0].at > recent[1].at) found = [recent[0].p]
+    }
   }
   if (found.length === 1) return found[0]
   if (found.length === 0) throw new Error(`No Claude Code project or folder matches "${q}". Give the full folder path instead.`)

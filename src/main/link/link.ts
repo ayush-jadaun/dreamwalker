@@ -89,6 +89,8 @@ export function systemInstruction(agentName: string): string {
     'The user works through Claude Code (claude_code) a lot. Send Claude what the user said, in their words; do not',
     'summarize it, add rules or limits, or answer for them. When Claude asks a question or shows a plan, say it',
     'briefly and pass the reply back with claude_code (answer / approve).',
+    'A message starting "(from my phone)" was typed on the user\'s phone, away from the laptop: "send me", "here" and',
+    '"show me" mean their phone (send_to_phone). Never pass that tag on to Claude or anyone.',
     'Use metric units (°C, km, kg) unless the user asks otherwise. For weather, use get_weather (fast), not web_search.',
     // The mic stays open for follow-ups, so it also hears the room. People talking nearby (in Hindi) got
     // answered, in Hindi (2026-10-20). With proactive audio (below) + this line, Gemini stayed silent for

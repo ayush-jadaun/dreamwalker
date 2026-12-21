@@ -53,3 +53,13 @@ test('"always allow" rules compare by what they allow', () => {
   assert.equal(ruleKey([{ type: 'addRules', behavior: 'deny', destination: 'localSettings', rules: [{ toolName: 'Bash' }] }]), '')
   assert.equal(ruleKey(undefined), '')
 })
+
+test('two used projects with the same name: the one Claude worked in last wins', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dw-tie-'))
+  const d = join(root, 'D', 'fitrack')
+  const e = join(root, 'E', 'fitrack')
+  mkdirSync(d, { recursive: true })
+  mkdirSync(e, { recursive: true })
+  assert.equal(findProject('fitrack', [d, e], () => [], (p) => (p === d ? 2000 : 1000)), d)
+  assert.throws(() => findProject('fitrack', [d, e], () => [], () => 0), /could be/) // no history: ask
+})

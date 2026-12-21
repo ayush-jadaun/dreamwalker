@@ -1781,7 +1781,9 @@ function registerIpc(): void {
     // Add it ourselves, exactly as if it had been heard.
     send(IPC.transcript, { role: 'user', text } satisfies TranscriptPiece)
     try {
-      link.sayText(text)
+      // The model is told a phone command came from the phone, so "send me that here" means the phone (it
+      // asked "phone or open the window?", 2026-12-21). Only the model sees the tag, not the transcript.
+      link.sayText(remote?.commandActive ? `(from my phone) ${text}` : text)
     } catch (err) {
       brain.requestFailed()
       throw err // reaches the renderer as a rejected promise
