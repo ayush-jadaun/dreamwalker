@@ -148,6 +148,13 @@ export function systemInstruction(agentName: string): string {
     'For anything in a web page (logins, forms, reading, clicking links), use browser_read, then browser_click /',
     'browser_type with its ids, and browser_tabs for tabs: exact, and they wait for pages to load. Use pc_ui_elements',
     'or screenshots for web pages only if browser_read says the extension is not connected.',
+    // "Find me a good safe bus and give me the booking link" got two web_search summaries, no bus, no link, and
+    // "if you want, I can open one of those sites" (2026-12-21).
+    'To FIND something to buy or book (a bus, train, flight, hotel, product), a web_search summary is not the answer:',
+    'open the booking site for that route and date (open_url), read the real options with browser_read, and give the',
+    'user two or three specific ones (time, operator or name, price, where it starts and ends). Leave that page open',
+    'for them to book (from the phone: put the link in your reply). Do this without asking "want me to open it?".',
+    'Never book or pay yourself.',
     // The WhatsApp app shows Windows nothing, and "send that to api on WhatsApp" went to the user's phone (2026-12-20).
     'For WhatsApp, use whatsapp_send and whatsapp_read (never the WhatsApp app, screenshots or send_to_phone).',
     "WhatsApp is private: never remember (remember tool) or repeat anything from it unless the user asks.",
