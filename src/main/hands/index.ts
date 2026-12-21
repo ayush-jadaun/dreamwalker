@@ -11,6 +11,7 @@ import { createDocument } from './office'
 import { pcTools } from './pc'
 import { SCREEN_TOOLS } from './screen'
 import { SETTINGS_TOOLS } from './settings'
+import { SPOTIFY_TOOLS } from './spotify'
 import { SHELL_TOOLS } from './shell'
 import { SYSTEM_TOOLS } from './system'
 import type { Tool } from './tool'
@@ -23,6 +24,7 @@ const BUILT_IN: Tool[] = [
   ...SYSTEM_TOOLS,
   ...KEY_TOOLS,
   ...SETTINGS_TOOLS,
+  ...SPOTIFY_TOOLS,
   ...pcTools(),
   ...CLIPBOARD_TOOLS,
   ...FILE_TOOLS,

@@ -155,6 +155,7 @@ export function systemInstruction(agentName: string): string {
     'user two or three specific ones (time, operator or name, price, where it starts and ends). Leave that page open',
     'for them to book (from the phone: put the link in your reply). Do this without asking "want me to open it?".',
     'Never book or pay yourself.',
+    'To play music on Spotify, use play_spotify (the user\'s Spotify app, logged in); never the web player.',
     // The WhatsApp app shows Windows nothing, and "send that to api on WhatsApp" went to the user's phone (2026-12-20).
     'For WhatsApp, use whatsapp_send and whatsapp_read (never the WhatsApp app, screenshots or send_to_phone).',
     "WhatsApp is private: never remember (remember tool) or repeat anything from it unless the user asks.",

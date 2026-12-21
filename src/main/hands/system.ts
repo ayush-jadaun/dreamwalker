@@ -236,8 +236,11 @@ export const openApp: Tool = {
     // VERIFY (A3): wait up to 6 s for a NEW window whose title or program matches the app's name.
     // If none shows up, say so honestly instead of a confident "done".
     const words = pick.name.toLowerCase().split(/\s+/).filter((w) => w.length > 2)
+    // A title match alone isn't the app when the window belongs to a browser: the Chrome tab "Windows download -
+    // Spotify" passed as Spotify itself, so Orbi drove the web player instead of the app (2026-12-21).
+    const appIsBrowser = !!b
     const isThisApp = (w: WindowInfo): boolean =>
-      words.some((word) => w.title.toLowerCase().includes(word) || w.process.toLowerCase().includes(word))
+      words.some((word) => w.process.toLowerCase().includes(word) || (w.title.toLowerCase().includes(word) && (appIsBrowser || !(browserKey(w.process) || /^msedge$/i.test(w.process)))))
     for (let i = 0; i < 12; i++) {
       await new Promise((r) => setTimeout(r, 500))
       const opened = (await listWindows()).find((w) => isThisApp(w) && (!before.has(w.pid) || i > 2))
